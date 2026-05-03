@@ -3,7 +3,7 @@
 build/
 
 # User-specific config (contains WiFi credentials)
-include/config.h
+#include/config.h
 
 # IDE settings
 .vscode/
