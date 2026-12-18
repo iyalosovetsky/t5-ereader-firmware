@@ -167,7 +167,7 @@ void BookReader::loadChapter(int chapter) {
 
     if (text.length() == 0) {
         Serial.printf("Chapter %d: empty text\n", chapter);
-        text = "[Could not load chapter text]\n\nThe chapter may be too large.";
+        text = "[Не вдалося завантажити розділ]\n\nМожливо, він завеликий.";
     }
 
     _currentChapterWordCount = countWords(text);
@@ -269,7 +269,7 @@ void BookReader::updatePageLines() {
 
     if (_currentPageLines.empty()) {
         debug_trace_mark("reader:updatePageLines:empty_result", String(_currentPage));
-        _currentPageLines.push_back("[No readable text in this section]");
+        _currentPageLines.push_back("[У цьому розділі немає тексту]");
     }
 }
 
@@ -280,7 +280,7 @@ String BookReader::readLineFromCache(int lineIndex) {
     File f = SD.open(_lineCachePath, FILE_READ);
     if (!f) {
         Serial.printf("readLineFromCache: cannot open %s\n", _lineCachePath.c_str());
-        return "[SD read error]";
+        return "[Помилка читання SD]";
     }
 
     f.seek(_lineOffsets[lineIndex]);
@@ -434,7 +434,7 @@ void BookReader::wrapTextToFile(const String& text) {
     String workingText = text;
     if ((int)workingText.length() > MAX_WRAP_TEXT_CHARS) {
         workingText = workingText.substring(0, MAX_WRAP_TEXT_CHARS);
-        workingText += "\n\n[Section truncated for device stability]";
+        workingText += "\n\n[Далі розділ обрізано]";
     }
 
     int textLen = workingText.length();
@@ -482,7 +482,7 @@ void BookReader::wrapTextToFile(const String& text) {
                     }
                 }
                 if (!probed) {
-                    writeLine(f, _lineOffsets, "[Image]");
+                    writeLine(f, _lineOffsets, "[Зображення]");
                     _totalLines++;
                 }
                 start = nl + 1;
@@ -709,7 +709,7 @@ void BookReader::addBookmark() {
     if (chapterTitle.length() > 24) {
         chapterTitle = chapterTitle.substring(0, 21) + "...";
     }
-    bm.label = String("Ch ") + String(_currentChapter + 1) + ", Pg " + String(_currentPage + 1);
+    bm.label = String("Розд. ") + String(_currentChapter + 1) + ", стор. " + String(_currentPage + 1);
     if (chapterTitle.length() > 0) {
         bm.label += " - ";
         bm.label += chapterTitle;
@@ -902,7 +902,7 @@ void BookReader::loadProgress() {
             bm.page = obj["page"] | 0;
             bm.label = obj["label"].as<String>();
             if (bm.label.length() == 0) {
-                bm.label = String("Ch") + String(bm.chapter + 1) + " Pg" + String(bm.page + 1);
+                bm.label = String("Розд. ") + String(bm.chapter + 1) + ", стор. " + String(bm.page + 1);
             }
             _bookmarks.push_back(bm);
         }

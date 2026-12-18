@@ -30,20 +30,20 @@ struct CategoryDef {
 };
 
 static const CategoryDef GUTENBERG_CATEGORIES[] = {
-    {"Adventure",  "adventure"},
-    {"Fantasy",    "fantasy"},
-    {"Mystery",    "mystery"},
-    {"Romance",    "romance"},
-    {"Sci-Fi",     "science+fiction"},
-    {"History",    "history"},
-    {"Poetry",     "poetry"},
-    {"Children",   "children"},
+    {"Пригоди",  "adventure"},
+    {"Фентезі",    "fantasy"},
+    {"Детективи",    "mystery"},
+    {"Романтика",    "romance"},
+    {"Фантастика",     "science+fiction"},
+    {"Історія",    "history"},
+    {"Поезія",     "poetry"},
+    {"Дитячі",   "children"},
 };
 static const int NUM_CATEGORIES = sizeof(GUTENBERG_CATEGORIES) / sizeof(GUTENBERG_CATEGORIES[0]);
 static const int CATEGORY_ROW_H = 42;
 static int _categoryScroll = 0;           // first visible category index
 static const int CATEGORIES_VISIBLE = 4;  // how many fit on screen at once
-static bool _showCategories = false;       // toggled by "Browse" button
+static bool _showCategories = false;       // toggled by "Огляд" button
 
 static bool isGutenbergServer() {
     if (_state.serverIndex < 0 || _state.serverIndex >= (int)_servers.size()) return false;
@@ -129,19 +129,19 @@ static String safeFilename(const String& title) {
 // Fetch catalog for current server
 static void fetchCurrentCatalog() {
     if (_state.serverIndex < 0 || _state.serverIndex >= (int)_servers.size()) {
-        _state.statusMsg = "No server selected";
+        _state.statusMsg = "Сервер не вибрано";
         return;
     }
 
     const OpdsServer& server = _servers[_state.serverIndex];
     if (server.baseUrl.length() == 0) {
-        _state.statusMsg = "Server URL not set";
+        _state.statusMsg = "Не задано адресу сервера";
         _state.entries.clear();
         return;
     }
 
     String url = _state.currentUrl.length() > 0 ? _state.currentUrl : server.baseUrl;
-    _state.statusMsg = "Loading...";
+    _state.statusMsg = "Завантаження…";
     _state.entries.clear();
     _state.scrollOffset = 0;
 
@@ -155,7 +155,7 @@ static void fetchCurrentCatalog() {
             delay(250);
         }
         if (WiFi.status() != WL_CONNECTED) {
-            _state.statusMsg = "WiFi failed";
+            _state.statusMsg = "Немає Wi-Fi";
             return;
         }
     }
@@ -164,7 +164,7 @@ static void fetchCurrentCatalog() {
 
     if (_state.entries.empty()) {
         String err = _client.getLastError();
-        _state.statusMsg = err.length() > 0 ? err : "No entries found";
+        _state.statusMsg = err.length() > 0 ? err : "Нічого не знайдено";
     } else {
         _state.statusMsg = "";
     }
@@ -178,17 +178,17 @@ void opds_store_draw() {
 
     // Header
     display_draw_filled_rect(0, 0, W, STORE_HEADER_H, 2);
-    display_draw_text(MARGIN, STORE_HEADER_H - 18, "Book Store", 15);
+    display_draw_text(MARGIN, STORE_HEADER_H - 18, "Каталог", 15);
 
     // Browse button (Gutenberg only) and Back button in header
     int headerBtnX = W - MARGIN;
-    const char* backBtn = "< Back";
+    const char* backBtn = "< Назад";
     int bw = display_text_width(backBtn);
     headerBtnX -= bw;
     display_draw_text(headerBtnX, STORE_HEADER_H - 18, backBtn, 15);
 
     if (isGutenbergServer()) {
-        const char* browseBtn = _showCategories ? "[Genres]" : "Genres";
+        const char* browseBtn = _showCategories ? "[Жанри]" : "Жанри";
         int brw = display_text_width(browseBtn);
         headerBtnX -= brw + 20;
         display_draw_text(headerBtnX, STORE_HEADER_H - 18, browseBtn, _showCategories ? 12 : 15);
@@ -254,7 +254,7 @@ void opds_store_draw() {
     // Download progress overlay
     if (_state.downloading) {
         int cy = H / 2 - 40;
-        const char* msg = "Downloading...";
+        const char* msg = "Завантажую…";
         int mw = display_text_width(msg);
         display_draw_text((W - mw) / 2, cy, msg, 0);
 
@@ -307,7 +307,7 @@ void opds_store_draw() {
         if (e.isNavigation) {
             btnW = display_text_width(">") + 10;
         } else {
-            btnW = display_text_width("[ GET ]") + 10;
+            btnW = display_text_width("[ ВЗЯТИ ]") + 10;
         }
 
         int maxTitleW = W - MARGIN * 2 - btnW;
@@ -333,7 +333,7 @@ void opds_store_draw() {
             display_draw_text(W - MARGIN - display_text_width(">"), y + FONT_H - 12, ">", 3);
         } else {
             bool onDevice = bookOnDevice(e.title);
-            const char* btn = onDevice ? "ON DEV" : "[ GET ]";
+            const char* btn = onDevice ? "Є" : "[ ВЗЯТИ ]";
             int btnTw = display_text_width(btn);
             display_draw_text(W - MARGIN - btnTw, y + FONT_H - 12, btn, onDevice ? 8 : 3);
         }
@@ -350,7 +350,7 @@ void opds_store_draw() {
     if (!_state.entries.empty()) {
         // Nav stack back
         if (!_state.navStack.empty()) {
-            display_draw_text(MARGIN, footerY + STORE_FOOTER_H - 12, "< Back", 3);
+            display_draw_text(MARGIN, footerY + STORE_FOOTER_H - 12, "< Назад", 3);
         }
 
         // Page info
@@ -365,7 +365,7 @@ void opds_store_draw() {
         String nextUrl = _client.getNextPageUrl();
         bool hasMorePages = (_state.scrollOffset + entriesPerPage < (int)_state.entries.size());
         if (hasMorePages || nextUrl.length() > 0) {
-            const char* next = "Next >";
+            const char* next = "Далі >";
             int nw = display_text_width(next);
             display_draw_text(W - MARGIN - nw, footerY + STORE_FOOTER_H - 12, next, 3);
         }
@@ -383,7 +383,7 @@ void opds_store_handle_touch(int x, int y) {
     // Header: Back button (right side) and Genres button (Gutenberg)
     if (y < STORE_HEADER_H) {
         // Back button is always rightmost
-        const char* backBtn = "< Back";
+        const char* backBtn = "< Назад";
         int bw = display_text_width(backBtn);
         if (x > W - MARGIN - bw - 10) {
             _state.statusMsg = "__BACK__";
@@ -513,7 +513,7 @@ void opds_store_handle_touch(int x, int y) {
 
                 // Check if already on device
                 if (SD.exists(targetPath)) {
-                    _state.statusMsg = "Already on device";
+                    _state.statusMsg = "Уже є на пристрої";
                     return;
                 }
 
@@ -538,10 +538,10 @@ void opds_store_handle_touch(int x, int y) {
 
                 _state.downloading = false;
                 if (ok) {
-                    _state.statusMsg = "Downloaded: " + e.title;
+                    _state.statusMsg = "Завантажено: " + e.title;
                     _needsLibraryRefresh = true;
                 } else {
-                    _state.statusMsg = "Error: " + _client.getLastError();
+                    _state.statusMsg = "Помилка: " + _client.getLastError();
                 }
             }
         }

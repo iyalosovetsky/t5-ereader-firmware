@@ -26,16 +26,16 @@ static const int FONT_H = 50;
 
 void ui_ota_draw(OtaState& otaState) {
     display_fill_screen(15);
-    drawHeader("Firmware Update");
+    drawHeader("Оновлення прошивки");
 
     int cy = H / 2 - 40;
 
     switch (otaState.phase) {
         case OTA_CHECKING: {
-            const char* msg = "Checking for updates...";
+            const char* msg = "Перевіряю оновлення…";
             int mw = display_text_width(msg);
             display_draw_text((W - mw) / 2, cy, msg, 0);
-            drawBottomBar("[ Cancel ]");
+            drawBottomBar("[ Скасувати ]");
             display_update_fast();
             break;
         }
@@ -43,27 +43,27 @@ void ui_ota_draw(OtaState& otaState) {
         case OTA_RESULT: {
             if (otaState.updateAvailable) {
                 char msg[64];
-                snprintf(msg, sizeof(msg), "%s available", otaState.latestVersion.c_str());
+                snprintf(msg, sizeof(msg), "Є версія %s", otaState.latestVersion.c_str());
                 int mw = display_text_width(msg);
                 display_draw_text((W - mw) / 2, cy, msg, 0);
 
-                const char* tap = "Tap to install";
+                const char* tap = "Торкніться, щоб встановити";
                 int tw = display_text_width(tap);
                 display_draw_text((W - tw) / 2, cy + FONT_H + 16, tap, 3);
-                drawBottomBar("[ Back ]");
+                drawBottomBar("[ Назад ]");
             } else {
                 char msg[64];
-                snprintf(msg, sizeof(msg), "Up to date (v%s)", FIRMWARE_VERSION);
+                snprintf(msg, sizeof(msg), "Остання версія (v%s)", FIRMWARE_VERSION);
                 int mw = display_text_width(msg);
                 display_draw_text((W - mw) / 2, cy, msg, 0);
-                drawBottomBar("[ Back ]");
+                drawBottomBar("[ Назад ]");
             }
             display_update_fast();
             break;
         }
 
         case OTA_DOWNLOADING: {
-            const char* msg = "Downloading update...";
+            const char* msg = "Завантажую оновлення…";
             int mw = display_text_width(msg);
             display_draw_text((W - mw) / 2, cy - 20, msg, 0);
 
@@ -87,11 +87,11 @@ void ui_ota_draw(OtaState& otaState) {
         }
 
         case OTA_DONE: {
-            const char* msg = "Update complete!";
+            const char* msg = "Оновлено!";
             int mw = display_text_width(msg);
             display_draw_text((W - mw) / 2, cy, msg, 0);
 
-            const char* msg2 = "Restarting...";
+            const char* msg2 = "Перезапуск…";
             int m2w = display_text_width(msg2);
             display_draw_text((W - m2w) / 2, cy + FONT_H + 16, msg2, 3);
 
@@ -103,7 +103,7 @@ void ui_ota_draw(OtaState& otaState) {
         }
 
         case OTA_FAILED: {
-            const char* msg = "Update failed";
+            const char* msg = "Не вдалося оновити";
             int mw = display_text_width(msg);
             display_draw_text((W - mw) / 2, cy, msg, 0);
 
@@ -112,7 +112,7 @@ void ui_ota_draw(OtaState& otaState) {
                 display_draw_text((W - lw) / 2, cy + FONT_H + 16, otaState.latestVersion.c_str(), 6);
             }
 
-            drawBottomBar("[ Back ]");
+            drawBottomBar("[ Назад ]");
             display_update_fast();
             break;
         }
@@ -137,7 +137,7 @@ void ui_ota_tick(OtaState& otaState) {
 
     if (WiFi.status() != WL_CONNECTED) {
         otaState.phase = OTA_FAILED;
-        otaState.latestVersion = "WiFi connect failed";
+        otaState.latestVersion = "Немає з'єднання з Wi-Fi";
         WiFi.disconnect(true);
         WiFi.mode(WIFI_OFF);
         return;
@@ -170,10 +170,10 @@ AppState ui_ota_touch(int x, int y, OtaState& otaState) {
             otaState.progress = pct;
             if (pct % 5 == 0) {
                 display_fill_screen(15);
-                drawHeader("Firmware Update");
+                drawHeader("Оновлення прошивки");
 
                 int cy = H / 2 - 40;
-                const char* msg = "Downloading update...";
+                const char* msg = "Завантажую оновлення…";
                 int mw = display_text_width(msg);
                 display_draw_text((W - mw) / 2, cy - 20, msg, 0);
 
@@ -200,7 +200,7 @@ AppState ui_ota_touch(int x, int y, OtaState& otaState) {
             otaState.phase = OTA_DONE;
         } else {
             otaState.phase = OTA_FAILED;
-            otaState.latestVersion = "Try again later";
+            otaState.latestVersion = "Спробуйте пізніше";
         }
         return STATE_OTA_CHECK;
     }
@@ -248,12 +248,12 @@ static unsigned long lastDotsUpdate = 0;
 
 void ui_wifi_draw() {
     display_fill_screen(15);
-    drawHeader("WiFi Upload");
+    drawHeader("Завантаження Wi-Fi");
 
     int y = HEADER_HEIGHT + 40;
 
     if (wifi_upload_running()) {
-        const char* l1 = "WiFi connected";
+        const char* l1 = "Wi-Fi під'єднано";
         int w1 = display_text_width(l1);
         display_draw_text((W - w1) / 2, y, l1, 0);
         y += FONT_H + 12;
@@ -263,14 +263,14 @@ void ui_wifi_draw() {
         display_draw_text((W - w2) / 2, y, ipStr.c_str(), 0);
         y += FONT_H + 12;
 
-        const char* l3 = "Scan to open upload page";
+        const char* l3 = "Скануйте, щоб відкрити сторінку";
         int w3 = display_text_width(l3);
         display_draw_text((W - w3) / 2, y, l3, 6);
         y += FONT_H + 20;
 
         drawQrCode(ipStr.c_str(), W / 2, y + 120, 5);
     } else if (wifi_upload_has_error()) {
-        const char* l1 = "WiFi Error";
+        const char* l1 = "Помилка Wi-Fi";
         int w1 = display_text_width(l1);
         display_draw_text((W - w1) / 2, y, l1, 0);
         y += FONT_H + 16;
@@ -282,11 +282,11 @@ void ui_wifi_draw() {
         }
         y += FONT_H + 30;
 
-        const char* hint = "Check WiFi settings";
+        const char* hint = "Перевірте налаштування Wi-Fi";
         int hw = display_text_width(hint);
         display_draw_text((W - hw) / 2, y, hint, 8);
     } else if (wifi_upload_connecting()) {
-        const char* baseText = "Connecting to WiFi";
+        const char* baseText = "Під'єднуюсь до Wi-Fi";
         int w1 = display_text_width(baseText);
         display_draw_text((W - w1) / 2, y, baseText, 0);
 
@@ -314,12 +314,12 @@ void ui_wifi_draw() {
             display_draw_filled_rect(barX + 2, barY + 2, fillW, barH - 4, 0);
         }
     } else {
-        const char* l1 = "Starting WiFi...";
+        const char* l1 = "Вмикаю Wi-Fi…";
         int w1 = display_text_width(l1);
         display_draw_text((W - w1) / 2, y, l1, 4);
     }
 
-    const char* hint = "Tap anywhere to return";
+    const char* hint = "Торкніться, щоб повернутись";
     int hw = display_text_width(hint);
     display_draw_text((W - hw) / 2, H - 100, hint, 10);
 

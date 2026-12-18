@@ -329,7 +329,7 @@ static bool render_default_sleep_screen() {
     int w1 = display_text_width(line1);
     display_draw_text((w - w1) / 2, h / 2 - 30, line1, 6);
 
-    const char* line2 = "Sweet dreams...";
+    const char* line2 = "Солодких снів…";
     int w2 = display_text_width(line2);
     display_draw_text((w - w2) / 2, h / 2 + 40, line2, 10);
 

@@ -27,18 +27,18 @@ static bool s_gotoPercentMode = false;
 static int s_gotoValue = 1;
 
 static String formatRemainingTime(uint32_t ms) {
-    if (ms == 0) return "learning...";
+    if (ms == 0) return "";   // ще не знаємо темпу читання
     uint32_t minutes = (ms + 59999UL) / 60000UL;
     if (minutes < 1) minutes = 1;
     if (minutes >= 60) {
         uint32_t hours = minutes / 60;
         uint32_t mins = minutes % 60;
         char buf[24];
-        snprintf(buf, sizeof(buf), "~%luh %lum", (unsigned long)hours, (unsigned long)mins);
+        snprintf(buf, sizeof(buf), "~%lu год %lu хв", (unsigned long)hours, (unsigned long)mins);
         return String(buf);
     }
     char buf[16];
-    snprintf(buf, sizeof(buf), "~%lu min", (unsigned long)minutes);
+    snprintf(buf, sizeof(buf), "~%lu хв", (unsigned long)minutes);
     return String(buf);
 }
 
@@ -133,7 +133,7 @@ void ui_reader_draw(BookReader& reader, ReaderRefreshState& refresh) {
     int bodyBottom = H - FOOTER_HEIGHT - 2;  // minimal guard above the footer area
 
     if (lines.empty()) {
-        display_draw_text(marginX, y, "[Page content unavailable]", 6);
+        display_draw_text(marginX, y, "[Сторінка недоступна]", 6);
     } else {
         for (size_t i = 0; i < lines.size(); i++) {
             const auto& line = lines[i];
@@ -152,12 +152,12 @@ void ui_reader_draw(BookReader& reader, ReaderRefreshState& refresh) {
                     if (!inline_image_render(imgPath, imgX, imgY, imgW, imgH)) {
                         debug_trace_mark("ui_reader_draw:inline_image_render_failed", imgPath);
                         display_draw_rect(imgX, imgY, safeW, min(safeH, lineH), 10);
-                        display_draw_text(marginX, y, "[image unavailable]", 8);
+                        display_draw_text(marginX, y, "[зображення недоступне]", 8);
                     }
                     y += max(lineH, imgLines * lineH);
                     while (i + 1 < lines.size() && inline_image_is_continuation(lines[i + 1])) i++;
                 } else {
-                    display_draw_text(marginX, y, "[image unavailable]", 8);
+                    display_draw_text(marginX, y, "[зображення недоступне]", 8);
                     y += lineH;
                 }
             } else if (inline_image_is_continuation(line)) {
@@ -189,7 +189,7 @@ void ui_reader_draw(BookReader& reader, ReaderRefreshState& refresh) {
     if (s.showPageNumbers) {
         int footY = barY + PROGRESS_BAR_H + FONT_H - 6;
         char chInfo[32];
-        snprintf(chInfo, sizeof(chInfo), "Ch %d/%d",
+        snprintf(chInfo, sizeof(chInfo), "Розд. %d/%d",
                  reader.getCurrentChapter() + 1, reader.getTotalChapters());
         display_draw_text(marginX, footY, chInfo, 8);
 
@@ -310,7 +310,7 @@ void ui_reader_menu_draw(BookReader& reader) {
 
     // Progress info — use compact format to fit 540px width
     char progStr[64];
-    snprintf(progStr, sizeof(progStr), "Ch %d/%d  Pg %d/%d",
+    snprintf(progStr, sizeof(progStr), "Розд. %d/%d  Стор. %d/%d",
              reader.getCurrentChapter() + 1, reader.getTotalChapters(),
              reader.getCurrentPage() + 1, reader.getTotalPages());
     int pw = display_text_width(progStr);
@@ -323,21 +323,23 @@ void ui_reader_menu_draw(BookReader& reader) {
     if (totalSec > 0 || totalPages > 0) {
         char statsStr[64];
         if (totalSec >= 3600) {
-            snprintf(statsStr, sizeof(statsStr), "%dh %dm read  %d pages",
+            snprintf(statsStr, sizeof(statsStr), "Читаю %d год %d хв, %d стор.",
                      (int)(totalSec / 3600), (int)((totalSec % 3600) / 60), (int)totalPages);
         } else {
-            snprintf(statsStr, sizeof(statsStr), "%dm read  %d pages",
+            snprintf(statsStr, sizeof(statsStr), "Читаю %d хв, %d стор.",
                      (int)(totalSec / 60), (int)totalPages);
         }
         int sw = display_text_width(statsStr);
         display_draw_text((W - sw) / 2, 165, statsStr, 8);
     }
 
-    String chapterEta = String("Chapter: ") + formatRemainingTime(reader.getEstimatedChapterRemainingMs()) + " remaining";
+    String chRem = formatRemainingTime(reader.getEstimatedChapterRemainingMs());
+    String chapterEta = chRem.length() ? String("До кінця розділу ") + chRem : String("Оцінюю темп читання…");
     int cew = display_text_width(chapterEta.c_str());
     display_draw_text((W - cew) / 2, 195, chapterEta.c_str(), 8);
 
-    String bookEta = String("Book: ") + formatRemainingTime(reader.getEstimatedBookRemainingMs()) + " remaining";
+    String bkRem = formatRemainingTime(reader.getEstimatedBookRemainingMs());
+    String bookEta = bkRem.length() ? String("До кінця книжки ") + bkRem : String("");
     int bew = display_text_width(bookEta.c_str());
     display_draw_text((W - bew) / 2, 225, bookEta.c_str(), 8);
 
@@ -348,38 +350,38 @@ void ui_reader_menu_draw(BookReader& reader) {
     const int indent = MARGIN_X + 30;
 
     if (reader.hasNavigationHistory()) {
-        display_draw_text(indent, y, "Back", 0);
+        display_draw_text(indent, y, "Назад", 0);
         display_draw_hline(MARGIN_X, y + 18, W - MARGIN_X * 2, 12);
         y += MENU_ITEM_H;
     }
 
-    display_draw_text(indent, y, "Go to...", 0);
+    display_draw_text(indent, y, "Перейти…", 0);
     display_draw_hline(MARGIN_X, y + 18, W - MARGIN_X * 2, 12);
     y += MENU_ITEM_H;
 
-    display_draw_text(indent, y, "Table of Contents", 0);
+    display_draw_text(indent, y, "Зміст", 0);
     display_draw_hline(MARGIN_X, y + 18, W - MARGIN_X * 2, 12);
     y += MENU_ITEM_H;
 
     char bmLabel[32];
-    snprintf(bmLabel, sizeof(bmLabel), "Bookmarks (%d)", reader.getBookmarks().size());
+    snprintf(bmLabel, sizeof(bmLabel), "Закладки (%d)", reader.getBookmarks().size());
     display_draw_text(indent, y, bmLabel, 0);
     display_draw_hline(MARGIN_X, y + 18, W - MARGIN_X * 2, 12);
     y += MENU_ITEM_H;
 
-    display_draw_text(indent, y, "Settings", 0);
+    display_draw_text(indent, y, "Налаштування", 0);
     display_draw_hline(MARGIN_X, y + 18, W - MARGIN_X * 2, 12);
     y += MENU_ITEM_H;
 
-    display_draw_text(indent, y, "Library", 0);
+    display_draw_text(indent, y, "Бібліотека", 0);
     display_draw_hline(MARGIN_X, y + 18, W - MARGIN_X * 2, 12);
     y += MENU_ITEM_H;
 
     // Hint at bottom
-    const char* hint = "Tap outside to resume";
+    const char* hint = "Торкніться поза меню";
     int hw = display_text_width(hint);
     if (reader.isCurrentPageBookmarked()) {
-        const char* mark = "This page is bookmarked";
+        const char* mark = "Ця сторінка в закладках";
         int mw = display_text_width(mark);
         display_draw_text((W - mw) / 2, H - 132, mark, 6);
     }
@@ -441,9 +443,9 @@ AppState ui_reader_menu_touch(int x, int y, BookReader& reader,
 
 void ui_reader_goto_draw(BookReader& reader) {
     display_fill_screen(15);
-    drawHeader("Go to...", true);
+    drawHeader("Перейти…", true);
 
-    String subtitle = s_gotoPercentMode ? "Percentage" : "Approximate page";
+    String subtitle = s_gotoPercentMode ? "Відсоток" : "Приблизна сторінка";
     int sw = display_text_width(subtitle.c_str());
     display_draw_text((W - sw) / 2, 130, subtitle.c_str(), 8);
 
@@ -462,15 +464,15 @@ void ui_reader_goto_draw(BookReader& reader) {
     display_draw_text(W - MARGIN_X - 90, 320, "+10", 3);
     display_draw_hline(MARGIN_X, 340, W - MARGIN_X * 2, 12);
 
-    const char* modeLbl = s_gotoPercentMode ? "[ Percent ]" : "[ Page ]";
+    const char* modeLbl = s_gotoPercentMode ? "[ Відсоток ]" : "[ Сторінка ]";
     int mw = display_text_width(modeLbl);
     display_draw_text((W - mw) / 2, 420, modeLbl, 6);
 
-    const char* goLbl = "[ Jump ]";
+    const char* goLbl = "[ Перейти ]";
     int gw = display_text_width(goLbl);
     display_draw_text((W - gw) / 2, 520, goLbl, 4);
 
-    drawBottomBar("[ Back to Reading ]");
+    drawBottomBar("[ До читання ]");
     display_update();
     setNeedsRedraw(false);
 }
@@ -519,7 +521,7 @@ AppState ui_reader_goto_touch(int x, int y, BookReader& reader,
 
 void ui_reader_toc_draw(BookReader& reader, int& tocScroll) {
     display_fill_screen(15);
-    drawHeader("Table of Contents", true);
+    drawHeader("Зміст", true);
 
     int y = HEADER_HEIGHT + MARGIN_Y;
     int totalEntries = reader.getTocCount();
@@ -544,9 +546,9 @@ void ui_reader_toc_draw(BookReader& reader, int& tocScroll) {
         }
         if (chTitle.length() == 0 || chTitle.equalsIgnoreCase("unknown")) {
             if (tocChapter >= 0) {
-                chTitle = String("Chapter ") + String(tocChapter + 1);
+                chTitle = String("Розділ ") + String(tocChapter + 1);
             } else {
-                chTitle = String("Section ") + String(i + 1);
+                chTitle = String("Частина ") + String(i + 1);
             }
         }
 
@@ -575,23 +577,23 @@ void ui_reader_toc_draw(BookReader& reader, int& tocScroll) {
     // Scroll indicator
     if (totalEntries > maxVisible) {
         char info[32];
-        snprintf(info, sizeof(info), "%d-%d of %d",
+        snprintf(info, sizeof(info), "%d–%d з %d",
                  tocScroll + 1,
                  min(tocScroll + maxVisible, totalEntries),
                  totalEntries);
         int iw = display_text_width(info);
         if (tocScroll > 0) {
-            display_draw_text(MARGIN_X, LIST_NAV_Y, "< Prev", 3);
+            display_draw_text(MARGIN_X, LIST_NAV_Y, "< Назад", 3);
         }
         display_draw_text(W / 2 - iw / 2, LIST_NAV_Y, info, 8);
         if (tocScroll + maxVisible < totalEntries) {
-            const char* next = "Next >";
+            const char* next = "Далі >";
             int nw = display_text_width(next);
             display_draw_text(W - MARGIN_X - nw, LIST_NAV_Y, next, 3);
         }
     }
 
-    drawBottomBar("[ Back to Reading ]");
+    drawBottomBar("[ До читання ]");
     display_update();  // full refresh — clears ghost bleed
     setNeedsRedraw(false);
 }
@@ -634,7 +636,7 @@ AppState ui_reader_toc_touch(int x, int y, BookReader& reader,
             // screen stays visible while the CPU works, then the EPD goes blank for
             // the 6-cycle clear, making it look like a freeze/wedge.
             display_fill_screen(15);
-            const char* loadMsg = "Loading chapter...";
+            const char* loadMsg = "Завантажую розділ…";
             int loadW = display_text_width(loadMsg);
             display_draw_text((W - loadW) / 2, H / 2, loadMsg, 6);
             display_update_fast();
@@ -658,18 +660,18 @@ AppState ui_reader_toc_touch(int x, int y, BookReader& reader,
 
 void ui_reader_bookmarks_draw(BookReader& reader, int& bmScroll) {
     display_fill_screen(15);
-    drawHeader("Bookmarks", true);
+    drawHeader("Закладки", true);
 
     const auto& bmarks = reader.getBookmarks();
     int y = HEADER_HEIGHT + MARGIN_Y;
 
     if (bmarks.empty()) {
         int cy = H / 2 - 30;
-        const char* msg = "No bookmarks yet";
+        const char* msg = "Закладок ще немає";
         int mw = display_text_width(msg);
         display_draw_text((W - mw) / 2, cy, msg, 6);
 
-        const char* hint = "Long-press center to add";
+        const char* hint = "Довго тримайте центр, щоб додати";
         int hw = display_text_width(hint);
         display_draw_text((W - hw) / 2, cy + FONT_H + 8, hint, 8);
     } else {
@@ -691,24 +693,24 @@ void ui_reader_bookmarks_draw(BookReader& reader, int& bmScroll) {
 
         if ((int)bmarks.size() > maxVisible) {
             char info[32];
-            snprintf(info, sizeof(info), "%d-%d of %d",
+            snprintf(info, sizeof(info), "%d–%d з %d",
                      bmScroll + 1,
                      min(bmScroll + maxVisible, (int)bmarks.size()),
                      (int)bmarks.size());
             int iw = display_text_width(info);
             if (bmScroll > 0) {
-                display_draw_text(MARGIN_X, LIST_NAV_Y, "< Prev", 3);
+                display_draw_text(MARGIN_X, LIST_NAV_Y, "< Назад", 3);
             }
             display_draw_text(W / 2 - iw / 2, LIST_NAV_Y, info, 8);
             if (bmScroll + maxVisible < (int)bmarks.size()) {
-                const char* next = "Next >";
+                const char* next = "Далі >";
                 int nw = display_text_width(next);
                 display_draw_text(W - MARGIN_X - nw, LIST_NAV_Y, next, 3);
             }
         }
     }
 
-    drawBottomBar("[ Back to Reading ]");
+    drawBottomBar("[ До читання ]");
     display_update();  // full refresh — clears ghost bleed
     setNeedsRedraw(false);
 }
@@ -754,7 +756,7 @@ AppState ui_reader_bookmarks_touch(int x, int y, BookReader& reader,
                 // Show loading indicator immediately so the user knows the device
                 // is working (ZIP decompression can take several seconds).
                 display_fill_screen(15);
-                const char* loadMsg = "Loading chapter...";
+                const char* loadMsg = "Завантажую розділ…";
                 int loadW = display_text_width(loadMsg);
                 display_draw_text((W - loadW) / 2, H / 2, loadMsg, 6);
                 display_update_fast();

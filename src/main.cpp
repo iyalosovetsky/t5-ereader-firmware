@@ -91,7 +91,7 @@ static void showWakeFeedback() {
     display_draw_filled_rect(0, y, W, bannerH, 15);
     display_draw_hline(0, y, W, 10);
 
-    const char* line1 = "Waking...";
+    const char* line1 = "Прокидаюсь…";
     int w1 = display_text_width(line1);
     display_draw_text((W - w1) / 2, y + 42, line1, 2);
 
@@ -156,7 +156,7 @@ static void drawBottomBarSplit(const char* left, const char* right) {
     display_draw_text(W * 3 / 4 - rw / 2, barY + FOOTER_HEIGHT - 12, right, 3);
 }
 
-static void drawGnomeSplash(const char* statusMsg = "Starting up...") {
+static void drawGnomeSplash(const char* statusMsg = "Запуск…") {
     display_fill_screen(15);
 
     for (int y = 0; y < SPLASH_ART_HEIGHT; ++y) {
@@ -646,10 +646,10 @@ void setup() {
     debug_trace_mark("setup:before_library_init");
     if (!library_init()) {
         display_fill_screen(15);
-        const char* err = "SD Card Error!";
+        const char* err = "Помилка SD-картки!";
         int ew = display_text_width(err);
         display_draw_text((W - ew) / 2, H / 2 - 20, err, 0);
-        const char* hint = "Insert SD card and restart";
+        const char* hint = "Вставте SD-картку й перезапустіть";
         int hw = display_text_width(hint);
         display_draw_text((W - hw) / 2, H / 2 + 40, hint, 6);
         display_update();

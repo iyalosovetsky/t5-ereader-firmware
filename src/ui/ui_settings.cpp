@@ -21,9 +21,9 @@ static int settingsPage = 0; // 0 = Reading, 1 = Device
 // ─── Settings option arrays ─────────────────────────────────────────
 static const char* fontSizeNames[] = {"XS", "S", "M", "M-L", "L"};
 static const int NUM_FONT_SIZES = 5;
-static const char* lineSpacingNames[] = {"Compact", "Normal", "Relaxed", "Spacious", "Extra"};
-static const char* libraryViewNames[] = {"List", "Poster"};
-static const char* librarySortNames[] = {"Title", "Author", "Recent", "Size"};
+static const char* lineSpacingNames[] = {"Щільно", "Звичайно", "Вільно", "Просторо", "Дуже вільно"};
+static const char* libraryViewNames[] = {"Список", "Обкладинки"};
+static const char* librarySortNames[] = {"Назва", "Автор", "Нещодавні", "Розмір"};
 static const int sleepOptions[] = {2, 5, 10, 15, 30};
 static const int NUM_SLEEP_OPTIONS = 5;
 static const int refreshOptions[] = {1, 2, 4, 6, 10};
@@ -53,7 +53,7 @@ static int findRefreshIdx() {
 
 void ui_settings_draw(bool& settingsFromLibrary) {
     display_fill_screen(15);
-    drawHeader(settingsPage == 0 ? "Settings: Reading" : "Settings: Device");
+    drawHeader(settingsPage == 0 ? "Налаштування: читання" : "Налаштування: пристрій");
 
     Settings& s = settings_get();
     int y = HEADER_HEIGHT + MARGIN_Y + 10;
@@ -61,7 +61,7 @@ void ui_settings_draw(bool& settingsFromLibrary) {
 
     if (settingsPage == 0) {
         // Font Size — draw label in UI font, then preview in selected font
-        display_draw_text(labelX, y + FONT_H - 4, "Font Size", 0);
+        display_draw_text(labelX, y + FONT_H - 4, "Розмір шрифту", 0);
         char fsLabel[32];
         snprintf(fsLabel, sizeof(fsLabel), "< %s >", fontSizeNames[s.fontSizeLevel]);
         int fsw = display_text_width(fsLabel);
@@ -70,15 +70,15 @@ void ui_settings_draw(bool& settingsFromLibrary) {
         y += SETTINGS_ROW_H;
 
         // Font Family (serif/sans toggle)
-        display_draw_text(labelX, y + FONT_H - 4, "Font Family", 0);
-        const char* familyLabel = s.serifFont ? "< Serif >" : "< Sans >";
+        display_draw_text(labelX, y + FONT_H - 4, "Шрифт", 0);
+        const char* familyLabel = s.serifFont ? "< З засічками >" : "< Без засічок >";
         int ffw = display_text_width(familyLabel);
         display_draw_text(W - MARGIN_X - ffw, y + FONT_H - 4, familyLabel, 3);
         display_draw_hline(MARGIN_X, y + SETTINGS_ROW_H - 4, W - MARGIN_X * 2, 12);
         y += SETTINGS_ROW_H;
 
         // Line spacing
-        display_draw_text(labelX, y + FONT_H - 4, "Line Spacing", 0);
+        display_draw_text(labelX, y + FONT_H - 4, "Інтервал", 0);
         char lsLabel[32];
         snprintf(lsLabel, sizeof(lsLabel), "< %s >", lineSpacingNames[min((int)s.lineSpacingLevel, 4)]);
         int lsw = display_text_width(lsLabel);
@@ -88,48 +88,48 @@ void ui_settings_draw(bool& settingsFromLibrary) {
 
         // Font preview line in the selected font size + family
         display_set_font(s.fontSizeLevel, s.serifFont);
-        const char* preview = "The quick brown fox jumps over the lazy dog";
+        const char* preview = "Їжак і ґанок — щастя є!";
         display_draw_text(labelX, y + display_font_height() - 4, preview, 6);
         display_draw_hline(MARGIN_X, y + SETTINGS_ROW_H - 4, W - MARGIN_X * 2, 12);
         y += SETTINGS_ROW_H;
         display_set_font_size(2);  // back to UI font
 
         // Sleep Timeout
-        display_draw_text(labelX, y + FONT_H - 4, "Sleep Timeout", 0);
+        display_draw_text(labelX, y + FONT_H - 4, "Сон через", 0);
         char slLabel[32];
-        snprintf(slLabel, sizeof(slLabel), "< %dm >", s.sleepTimeoutMin);
+        snprintf(slLabel, sizeof(slLabel), "< %d хв >", s.sleepTimeoutMin);
         int slw = display_text_width(slLabel);
         display_draw_text(W - MARGIN_X - slw, y + FONT_H - 4, slLabel, 3);
         display_draw_hline(MARGIN_X, y + SETTINGS_ROW_H - 4, W - MARGIN_X * 2, 12);
         y += SETTINGS_ROW_H;
 
         // Sleep now
-        display_draw_text(labelX, y + FONT_H - 4, "Sleep Now", 0);
-        const char* snLabel = "[ Sleep ]";
+        display_draw_text(labelX, y + FONT_H - 4, "Заснути зараз", 0);
+        const char* snLabel = "[ Заснути ]";
         int snw = display_text_width(snLabel);
         display_draw_text(W - MARGIN_X - snw, y + FONT_H - 4, snLabel, 3);
         display_draw_hline(MARGIN_X, y + SETTINGS_ROW_H - 4, W - MARGIN_X * 2, 12);
         y += SETTINGS_ROW_H;
 
         // Cleanup refresh cadence
-        display_draw_text(labelX, y + FONT_H - 4, "Cleanup Refresh", 0);
+        display_draw_text(labelX, y + FONT_H - 4, "Повне оновлення", 0);
         char rfLabel[32];
-        snprintf(rfLabel, sizeof(rfLabel), "< %d pg >", s.refreshEveryPages);
+        snprintf(rfLabel, sizeof(rfLabel), "< %d стор. >", s.refreshEveryPages);
         int rfw = display_text_width(rfLabel);
         display_draw_text(W - MARGIN_X - rfw, y + FONT_H - 4, rfLabel, 3);
         display_draw_hline(MARGIN_X, y + SETTINGS_ROW_H - 4, W - MARGIN_X * 2, 12);
         y += SETTINGS_ROW_H;
 
         // Page Numbers
-        display_draw_text(labelX, y + FONT_H - 4, "Page Numbers", 0);
-        const char* pnLabel = s.showPageNumbers ? "[ ON ]" : "[ OFF ]";
+        display_draw_text(labelX, y + FONT_H - 4, "Номери сторінок", 0);
+        const char* pnLabel = s.showPageNumbers ? "[ УВІМК ]" : "[ ВИМК ]";
         int pnw = display_text_width(pnLabel);
         display_draw_text(W - MARGIN_X - pnw, y + FONT_H - 4, pnLabel, 3);
         display_draw_hline(MARGIN_X, y + SETTINGS_ROW_H - 4, W - MARGIN_X * 2, 12);
         y += SETTINGS_ROW_H;
     } else {
         // Library view mode
-        display_draw_text(labelX, y + FONT_H - 4, "Library View", 0);
+        display_draw_text(labelX, y + FONT_H - 4, "Вигляд бібліотеки", 0);
         char lvLabel[32];
         snprintf(lvLabel, sizeof(lvLabel), "< %s >", libraryViewNames[s.libraryViewMode]);
         int lvw = display_text_width(lvLabel);
@@ -138,7 +138,7 @@ void ui_settings_draw(bool& settingsFromLibrary) {
         y += SETTINGS_ROW_H;
 
         // Library sort
-        display_draw_text(labelX, y + FONT_H - 4, "Library Sort", 0);
+        display_draw_text(labelX, y + FONT_H - 4, "Сортування", 0);
         char sortLabel[32];
         snprintf(sortLabel, sizeof(sortLabel), "< %s >", librarySortNames[min((int)s.librarySortOrder, 3)]);
         int sortW = display_text_width(sortLabel);
@@ -147,23 +147,23 @@ void ui_settings_draw(bool& settingsFromLibrary) {
         y += SETTINGS_ROW_H;
 
         // WiFi Upload
-        display_draw_text(labelX, y + FONT_H - 4, "WiFi Upload", 0);
-        const char* wuLabel = "[ Open ]";
+        display_draw_text(labelX, y + FONT_H - 4, "Завантаження Wi-Fi", 0);
+        const char* wuLabel = "[ Відкрити ]";
         int wuw = display_text_width(wuLabel);
         display_draw_text(W - MARGIN_X - wuw, y + FONT_H - 4, wuLabel, 3);
         display_draw_hline(MARGIN_X, y + SETTINGS_ROW_H - 4, W - MARGIN_X * 2, 12);
         y += SETTINGS_ROW_H;
 
         // Poster Covers
-        display_draw_text(labelX, y + FONT_H - 4, "Poster Covers", 0);
-        const char* pcLabel = s.posterShowCovers ? "[ ON ]" : "[ OFF ]";
+        display_draw_text(labelX, y + FONT_H - 4, "Обкладинки", 0);
+        const char* pcLabel = s.posterShowCovers ? "[ УВІМК ]" : "[ ВИМК ]";
         int pcw = display_text_width(pcLabel);
         display_draw_text(W - MARGIN_X - pcw, y + FONT_H - 4, pcLabel, 3);
         display_draw_hline(MARGIN_X, y + SETTINGS_ROW_H - 4, W - MARGIN_X * 2, 12);
         y += SETTINGS_ROW_H;
 
         // WiFi SSID (display only)
-        display_draw_text(labelX, y + FONT_H - 4, "WiFi SSID", 0);
+        display_draw_text(labelX, y + FONT_H - 4, "Мережа Wi-Fi", 0);
         String ssid = s.wifiSSID;
         if (ssid.length() > 15) ssid = ssid.substring(0, 12) + "...";
         int sw = display_text_width(ssid.c_str());
@@ -172,16 +172,16 @@ void ui_settings_draw(bool& settingsFromLibrary) {
         y += SETTINGS_ROW_H;
 
         // Battery Display
-        display_draw_text(labelX, y + FONT_H - 4, "Battery Display", 0);
-        const char* bdLabel = s.showBattery ? "[ ON ]" : "[ OFF ]";
+        display_draw_text(labelX, y + FONT_H - 4, "Заряд батареї", 0);
+        const char* bdLabel = s.showBattery ? "[ УВІМК ]" : "[ ВИМК ]";
         int bdw = display_text_width(bdLabel);
         display_draw_text(W - MARGIN_X - bdw, y + FONT_H - 4, bdLabel, 3);
         display_draw_hline(MARGIN_X, y + SETTINGS_ROW_H - 4, W - MARGIN_X * 2, 12);
         y += SETTINGS_ROW_H;
 
         // Check for Update
-        display_draw_text(labelX, y + FONT_H - 4, "Firmware Update", 0);
-        const char* otaLabel = "[ Check ]";
+        display_draw_text(labelX, y + FONT_H - 4, "Оновлення", 0);
+        const char* otaLabel = "[ Перевірити ]";
         int otaw = display_text_width(otaLabel);
         display_draw_text(W - MARGIN_X - otaw, y + FONT_H - 4, otaLabel, 3);
         display_draw_hline(MARGIN_X, y + SETTINGS_ROW_H - 4, W - MARGIN_X * 2, 12);
@@ -195,8 +195,8 @@ void ui_settings_draw(bool& settingsFromLibrary) {
         
         // Draw tab buttons similar to library page controls
         // Active tab has filled background, inactive tab is gray text
-        const char* leftLabel = settingsPage == 0 ? "Reading" : "< Reading";
-        const char* rightLabel = settingsPage == 0 ? "Device >" : "Device";
+        const char* leftLabel = settingsPage == 0 ? "Читання" : "< Читання";
+        const char* rightLabel = settingsPage == 0 ? "Пристрій >" : "Пристрій";
         
         // Left tab (Reading)
         int leftW = display_text_width(leftLabel) + 20;
@@ -223,21 +223,21 @@ void ui_settings_draw(bool& settingsFromLibrary) {
 
         int resetY = footerTop - (FONT_H * 2) - 24;
         if (resetY > navY + FONT_H + 20) {
-            const char* resetLabel = "[ Reset Defaults ]";
+            const char* resetLabel = "[ Скинути ]";
             display_draw_text(MARGIN_X, resetY, resetLabel, 3);
 
             char verLabel[32];
             if (FIRMWARE_VERSION[0] == 'v' || FIRMWARE_VERSION[0] == 'V') {
-                snprintf(verLabel, sizeof(verLabel), "Firmware: %s", FIRMWARE_VERSION);
+                snprintf(verLabel, sizeof(verLabel), "Прошивка: %s", FIRMWARE_VERSION);
             } else {
-                snprintf(verLabel, sizeof(verLabel), "Firmware: v%s", FIRMWARE_VERSION);
+                snprintf(verLabel, sizeof(verLabel), "Прошивка: v%s", FIRMWARE_VERSION);
             }
             int vw = display_text_width(verLabel);
             display_draw_text(W - MARGIN_X - vw, resetY + FONT_H + 4, verLabel, 8);
         }
     }
 
-    drawBottomBar("[ Back ]");
+    drawBottomBar("[ Назад ]");
     if (settingsFromLibrary) {
         display_update_medium();
         settingsFromLibrary = false;

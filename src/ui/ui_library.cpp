@@ -14,10 +14,10 @@ static const int H = PORTRAIT_H;
 static const int FONT_H = 50;  // UI font height (medium FiraSans advance_y)
 static const int BOOK_ITEM_H = FONT_H * 2 + 12;  // title + info + padding
 
-static const char* filterNames[] = {"ALL", "NEW", "READING", "DONE"};
+static const char* filterNames[] = {"ВСІ", "НОВІ", "ЧИТАЮ", "ПРОЧИТ."};
 static const int NUM_FILTERS = 4;
 static const int FILTER_TAB_H = 44;
-static const char* librarySortNames[] = {"Title", "Author", "Recent", "Size"};
+static const char* librarySortNames[] = {"Назва", "Автор", "Нещодавні", "Розмір"};
 
 extern BookReader reader;
 
@@ -74,7 +74,7 @@ static void drawHeader(const char* title, bool showBattery = true) {
     display_draw_text(MARGIN_X, HEADER_HEIGHT - 18, title, 15);
 
     char sortStr[32];
-    snprintf(sortStr, sizeof(sortStr), "Sort: %s", librarySortNames[min((int)settings_get().librarySortOrder, 3)]);
+    snprintf(sortStr, sizeof(sortStr), "%s", librarySortNames[min((int)settings_get().librarySortOrder, 3)]);
     int sortW = display_text_width(sortStr);
     int sortX = (W - sortW) / 2;
     if (sortX > MARGIN_X + 120) {
@@ -96,7 +96,7 @@ static void drawPosterNoCoverTile(const BookInfo& book, int x, int y, int w, int
     display_draw_rect(x, y, w, h, 8);
 
     display_draw_filled_rect(x + 10, y + 10, w - 20, 20, 13);
-    const char* band = "BOOK";
+    const char* band = "КНИЖКА";
     int bandW = display_text_width(band);
     display_draw_text(x + (w - bandW) / 2, y + 24, band, 6);
 
@@ -172,7 +172,7 @@ static void drawDefaultPoster(BookInfo& book, int x, int y, int w, int h) {
     display_draw_rect(x, y, w, h, 8);
     display_draw_filled_rect(x + 10, y + 10, w - 20, 26, 13);
 
-    const char* band = "BOOK";
+    const char* band = "КНИЖКА";
     int bandW = display_text_width(band);
     display_draw_text(x + (w - bandW) / 2, y + 32, band, 6);
 
@@ -237,7 +237,7 @@ void ui_library_draw(
 ) {
     display_set_font_size(2);
     display_fill_screen(15);
-    drawHeader("Library");
+    drawHeader("Бібліотека");
     drawFilterTabs(filter);
 
     const Settings& s = settings_get();
@@ -246,27 +246,27 @@ void ui_library_draw(
 
     if (books.empty()) {
         int cy = H / 2 - 60;
-        const char* line1 = "No books found";
+        const char* line1 = "Книжок немає";
         int w1 = display_text_width(line1);
         display_draw_text((W - w1) / 2, cy, line1, 0);
 
         cy += FONT_H + 10;
-        const char* line2 = "Place .epub files in";
+        const char* line2 = "Покладіть файли .epub";
         int w2 = display_text_width(line2);
         display_draw_text((W - w2) / 2, cy, line2, 6);
 
         cy += FONT_H + 4;
-        const char* line3 = "/books/ on the SD card";
+        const char* line3 = "у /books/ на SD-картці";
         int w3 = display_text_width(line3);
         display_draw_text((W - w3) / 2, cy, line3, 6);
 
         cy += FONT_H + 4;
-        const char* line4 = "or use Settings > Upload";
+        const char* line4 = "або Налаштування > Wi-Fi";
         int w4 = display_text_width(line4);
         display_draw_text((W - w4) / 2, cy, line4, 6);
     } else if (numVisible == 0) {
         int cy = H / 2 - 20;
-        const char* msg = "No books match filter";
+        const char* msg = "У цьому списку книжок немає";
         int mw = display_text_width(msg);
         display_draw_text((W - mw) / 2, cy, msg, 6);
     } else if (s.libraryViewMode == 1) {
@@ -277,10 +277,10 @@ void ui_library_draw(
             int bannerH = FONT_H + 16;
             int bannerY = y + bannerH / 2 + 2;  // Vertically centered baseline
             display_draw_filled_rect(0, y, W, bannerH, 14);
-            display_draw_text(MARGIN_X, bannerY, "Continue Reading:", 4);
+            display_draw_text(MARGIN_X, bannerY, "Продовжити:", 4);
 
             String contTitle = books[currentIdx].title;
-            int labelW = display_text_width("Continue Reading: ");
+            int labelW = display_text_width("Продовжити: ");
             int maxTitleW = W - MARGIN_X * 2 - labelW;
             while (contTitle.length() > 3 && display_text_width(contTitle.c_str()) > maxTitleW) {
                 contTitle = text_shorten(contTitle);
@@ -317,9 +317,9 @@ void ui_library_draw(
             bool hasPrev = (scroll > 0);
             bool hasNext = (scroll + cardsPerPage < numVisible);
 
-            if (hasPrev) display_draw_text(MARGIN_X, pageInfoY, "< Prev", 4);
+            if (hasPrev) display_draw_text(MARGIN_X, pageInfoY, "< Назад", 4);
             if (hasNext) {
-                const char* nextLbl = "Next >";
+                const char* nextLbl = "Далі >";
                 int nw = display_text_width(nextLbl);
                 display_draw_text(W - MARGIN_X - nw, pageInfoY, nextLbl, 4);
             }
@@ -339,10 +339,10 @@ void ui_library_draw(
             int bannerH = FONT_H + 16;
             int bannerY = y + bannerH / 2 + 2;  // Vertically centered baseline
             display_draw_filled_rect(0, y, W, bannerH, 14);
-            display_draw_text(MARGIN_X, bannerY, "Continue Reading:", 4);
+            display_draw_text(MARGIN_X, bannerY, "Продовжити:", 4);
 
             String contTitle = books[currentIdx].title;
-            int labelW = display_text_width("Continue Reading: ");
+            int labelW = display_text_width("Продовжити: ");
             int maxTitleW = W - MARGIN_X * 2 - labelW;
             while (contTitle.length() > 3 && display_text_width(contTitle.c_str()) > maxTitleW) {
                 contTitle = text_shorten(contTitle);
@@ -389,10 +389,10 @@ void ui_library_draw(
 
             String info = cleanMetadataText(book.author);
             if (info.length() == 0 && book.totalChapters > 0) {
-                info = String(book.totalChapters) + (book.totalChapters == 1 ? " chapter" : " chapters");
+                info = String(book.totalChapters) + (book.totalChapters == 1 ? " розділ" : " розд.");
             }
             if (info.length() == 0 && book.fileSize > 0) {
-                info = String((int)((book.fileSize + 1023) / 1024)) + " KB";
+                info = String((int)((book.fileSize + 1023) / 1024)) + " КБ";
             }
             int metaMaxW = rowW - 20;
             while (info.length() > 3 && display_text_width(info.c_str()) > metaMaxW) {
@@ -408,9 +408,9 @@ void ui_library_draw(
             bool hasPrev = (scroll > 0);
             bool hasNext = (scroll + maxVis < numVisible);
 
-            if (hasPrev) display_draw_text(MARGIN_X, pageControlY, "< Prev", 4);
+            if (hasPrev) display_draw_text(MARGIN_X, pageControlY, "< Назад", 4);
             if (hasNext) {
-                const char* nextLbl = "Next >";
+                const char* nextLbl = "Далі >";
                 int nw = display_text_width(nextLbl);
                 display_draw_text(W - MARGIN_X - nw, pageControlY, nextLbl, 4);
             }
@@ -424,7 +424,7 @@ void ui_library_draw(
         }
     }
 
-    drawBottomBarSplit("[ Store ]", "[ Settings ]");
+    drawBottomBarSplit("[ Каталог ]", "[ Налаштування ]");
 
     // Pre-cache next page covers in poster view mode
     if (settings_get().libraryViewMode == 1 && !books.empty()) {
