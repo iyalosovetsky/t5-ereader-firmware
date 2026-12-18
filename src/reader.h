@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <vector>
+#include <map>
 #include "epub.h"
 
 struct PageRange {
@@ -101,6 +102,12 @@ private:
     // Lines are stored on SD card to avoid heap exhaustion.
     // _lineOffsets[i] = byte offset in the cache file for line i.
     std::vector<uint32_t> _lineOffsets;  // ~2KB for 500 lines vs ~28KB for Strings
+    // Inline image marker lines: line index → lines it occupies (filled by wrapTextToFile,
+    // so paginateLines() needs no SD reads — 22 732 lines took 13 s that way)
+    std::map<int, int> _imageLines;
+    String lineCacheBase(int chapter);
+    bool saveLineIndex(const String& idxPath);
+    bool loadLineIndex(const String& idxPath);
     std::vector<PageRange> _pages;
     std::vector<String> _currentPageLines;
     String _lineCachePath;  // SD path for current chapter's line cache

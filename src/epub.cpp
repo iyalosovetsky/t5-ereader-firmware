@@ -1056,7 +1056,12 @@ static String decodeEntities(const String& input) {
         }
 
         if (input[i] == '&') {
-            int semi = input.indexOf(';', i + 1);
+            // Entities are short: look for ';' within 12 chars, not to the end of a 1 MB chapter
+            int semi = -1;
+            for (int k = i + 1; k < len && k < i + 12; k++) {
+                if (input[k] == ';') { semi = k; break; }
+                if (input[k] == '&' || input[k] == ' ' || input[k] == '\n') break;
+            }
             if (semi > i && semi - i < 12) {
                 String entity = input.substring(i, semi + 1);
                 String lower = entity;

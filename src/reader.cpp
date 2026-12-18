@@ -8,10 +8,13 @@
 #include <ArduinoJson.h>
 #include <SD.h>
 #include <Preferences.h>
+#include <esp_rom_crc.h>
 
 static Preferences _prefs;
 
-static const int MAX_WRAP_TEXT_CHARS = 120000;
+// Whole chapters: single-file EPUBs keep the entire book in one spine item (Артеміда: 918 K chars,
+// 1516 pages — 12 s to wrap once, then the per-book line cache). 120 K used to cut such books to ~1/8.
+static const int MAX_WRAP_TEXT_CHARS = 2000000;
 
 static int countWords(const String& text) {
     int words = 0;
@@ -106,6 +109,7 @@ void BookReader::closeBook() {
     _totalPages = 0;
     _totalLines = 0;
     _lineOffsets.clear();
+    _imageLines.clear();
     _pages.clear();
     _currentPageLines.clear();
     _bookmarks.clear();
@@ -138,8 +142,25 @@ void BookReader::loadChapter(int chapter) {
                   chapter, (int)ESP.getFreeHeap(), (int)ESP.getFreePsram());
     yield();
 
+    if (!SD.exists(LINE_CACHE_DIR)) SD.mkdir(LINE_CACHE_DIR);
+    String cacheBase = lineCacheBase(chapter);
+    _lineCachePath = cacheBase + ".txt";
+    unsigned long tLoad0 = millis();
+    if (loadLineIndex(cacheBase + ".idx")) {
+        paginateLines();
+        _totalPages = _pages.size();
+        if (_totalPages == 0) _totalPages = 1;
+        if (_currentPage >= _totalPages) _currentPage = 0;
+        Serial.printf("TIMING chapter %d: line cache hit %s, %lums, %d lines, %d pages\n",
+                      chapter, cacheBase.c_str(), millis() - tLoad0, _totalLines, _totalPages);
+        updatePageLines();
+        notePageShown();
+        return;
+    }
+
     debug_trace_mark("reader:loadChapter:before_getText", String(chapter));
     String text = _parser.getChapterText(chapter);
+    unsigned long tLoad1 = millis();
     debug_trace_mark("reader:loadChapter:after_getText", String(text.length()));
     Serial.printf("Chapter %d: text %d chars (heap: %d)\n",
                   chapter, (int)text.length(), (int)ESP.getFreeHeap());
@@ -153,6 +174,8 @@ void BookReader::loadChapter(int chapter) {
 
     debug_trace_mark("reader:loadChapter:before_wrap", String(text.length()));
     wrapTextToFile(text);
+    saveLineIndex(cacheBase + ".idx");
+    unsigned long tLoad2 = millis();
     debug_trace_mark("reader:loadChapter:after_wrap", String(_totalLines));
     text = String();  // free source text
 
@@ -165,6 +188,9 @@ void BookReader::loadChapter(int chapter) {
     if (_totalPages == 0) _totalPages = 1;
     if (_currentPage >= _totalPages) _currentPage = 0;
     debug_trace_mark("reader:loadChapter:after_paginate", String(_totalPages));
+    Serial.printf("TIMING chapter %d: text %lums, wrap %lums, paginate %lums, %d lines, %d pages, heap %d, psram %d\n",
+                  chapter, tLoad1 - tLoad0, tLoad2 - tLoad1, millis() - tLoad2, _totalLines, _totalPages,
+                  (int)ESP.getFreeHeap(), (int)ESP.getFreePsram());
     updatePageLines();
     debug_trace_mark("reader:loadChapter:after_updatePageLines", String(_currentPage));
     notePageShown();
@@ -263,6 +289,83 @@ String BookReader::readLineFromCache(int lineIndex) {
     return line;
 }
 
+// ─── Per-book line cache ──────────────────────────────────────────
+// <LINE_CACHE_DIR>/<book>_<layout>_c<chapter>.txt — wrapped lines,
+// .idx — line offsets, image lines and word count. A hit skips EPUB
+// extraction and wrapping (a 1 MB chapter: ~12 s → well under 1 s).
+
+static const uint32_t LINE_INDEX_MAGIC = 0x3149434C;   // "LCI1"
+static const uint32_t LINE_CACHE_VERSION = 2;          // bump when wrapping changes
+
+String BookReader::lineCacheBase(int chapter) {
+    const Settings& s = settings_get();
+    File bf = SD.open(_filepath, FILE_READ);
+    uint32_t bookSize = bf ? (uint32_t)bf.size() : 0;
+    if (bf) bf.close();
+    uint32_t book = esp_rom_crc32_le(0, (const uint8_t*)_filepath.c_str(), _filepath.length());
+    book = esp_rom_crc32_le(book, (const uint8_t*)&bookSize, sizeof bookSize);
+    int32_t layout[] = { (int32_t)LINE_CACHE_VERSION, s.fontSizeLevel, (int32_t)s.serifFont, _maxLineWidth,
+                         _lineSpacing, _linesPerPage, display_font_height() };
+    uint32_t lay = esp_rom_crc32_le(0, (const uint8_t*)layout, sizeof layout);
+    char name[64];
+    snprintf(name, sizeof name, "%s/%08x_%08x_c%d", LINE_CACHE_DIR, (unsigned)book, (unsigned)lay, chapter);
+    return String(name);
+}
+
+bool BookReader::saveLineIndex(const String& idxPath) {
+    File cache = SD.open(_lineCachePath, FILE_READ);
+    uint32_t txtSize = cache ? (uint32_t)cache.size() : 0;
+    if (cache) cache.close();
+    if (!txtSize) return false;
+    File f = SD.open(idxPath, FILE_WRITE);
+    if (!f) return false;
+    uint32_t hdr[] = { LINE_INDEX_MAGIC, (uint32_t)_totalLines, (uint32_t)_currentChapterWordCount, txtSize,
+                       (uint32_t)_lineOffsets.size(), (uint32_t)_imageLines.size() };
+    bool ok = f.write((const uint8_t*)hdr, sizeof hdr) == sizeof hdr;
+    if (ok && !_lineOffsets.empty()) {
+        size_t n = _lineOffsets.size() * sizeof(uint32_t);
+        ok = f.write((const uint8_t*)_lineOffsets.data(), n) == n;
+    }
+    for (const auto& kv : _imageLines) {
+        if (!ok) break;
+        int32_t pair[] = { kv.first, kv.second };
+        ok = f.write((const uint8_t*)pair, sizeof pair) == sizeof pair;
+    }
+    f.close();
+    if (!ok) SD.remove(idxPath);
+    return ok;
+}
+
+bool BookReader::loadLineIndex(const String& idxPath) {
+    if (!SD.exists(idxPath) || !SD.exists(_lineCachePath)) return false;
+    File f = SD.open(idxPath, FILE_READ);
+    if (!f) return false;
+    uint32_t hdr[6];
+    bool ok = f.read((uint8_t*)hdr, sizeof hdr) == sizeof hdr && hdr[0] == LINE_INDEX_MAGIC &&
+              hdr[4] == hdr[1];
+    if (ok) {
+        File cache = SD.open(_lineCachePath, FILE_READ);
+        ok = cache && (uint32_t)cache.size() == hdr[3];
+        if (cache) cache.close();
+    }
+    if (ok) {
+        _lineOffsets.resize(hdr[4]);
+        size_t n = hdr[4] * sizeof(uint32_t);
+        ok = (size_t)f.read((uint8_t*)_lineOffsets.data(), n) == n;
+    }
+    _imageLines.clear();
+    for (uint32_t i = 0; ok && i < hdr[5]; i++) {
+        int32_t pair[2];
+        ok = f.read((uint8_t*)pair, sizeof pair) == sizeof pair;
+        if (ok) _imageLines[pair[0]] = pair[1];
+    }
+    f.close();
+    if (!ok) { _lineOffsets.clear(); _imageLines.clear(); return false; }
+    _totalLines = (int)hdr[1];
+    _currentChapterWordCount = (int)hdr[2];
+    return true;
+}
+
 void BookReader::paginateLines() {
     _pages.clear();
     if (_totalLines <= 0) {
@@ -270,46 +373,15 @@ void BookReader::paginateLines() {
         return;
     }
 
-    File f = SD.open(_lineCachePath, FILE_READ);
-    if (!f) {
-        Serial.printf("paginateLines: cannot open %s, falling back to fixed pagination\n",
-                      _lineCachePath.c_str());
-        int i = 0;
-        while (i < _totalLines) {
-            PageRange pr;
-            pr.lineStart = i;
-            pr.lineEnd = min(i + _linesPerPage, _totalLines);
-            _pages.push_back(pr);
-            i = pr.lineEnd;
-        }
-        _totalPages = _pages.size();
-        if (_totalPages == 0) _totalPages = 1;
-        return;
-    }
-
+    // Image marker lines occupy several lines and are followed by continuation
+    // markers; everything else is one line. _imageLines comes from wrapTextToFile.
     int pageStart = 0;
     int usedLines = 0;
     int lineIndex = 0;
-    unsigned long lastYieldMs = millis();
-
     while (lineIndex < _totalLines) {
-        if (millis() - lastYieldMs >= 25) { yield(); lastYieldMs = millis(); }
-
-        String line;
-        if (lineIndex < (int)_lineOffsets.size()) {
-            f.seek(_lineOffsets[lineIndex]);
-            line = f.readStringUntil('\n');
-        }
-
-        int consumes = 1;
-        String imgPath;
-        int imgW = 0, imgH = 0, imgLines = 0;
-        bool isImage = inline_image_parse_enriched(line, imgPath, imgW, imgH, imgLines);
-        if (isImage) {
-            consumes = max(1, imgLines);
-        } else if (inline_image_is_continuation(line)) {
-            consumes = 1;
-        }
+        auto img = _imageLines.find(lineIndex);
+        bool isImage = img != _imageLines.end();
+        int consumes = isImage ? max(1, img->second) : 1;
 
         if (usedLines > 0 && usedLines + consumes > _linesPerPage) {
             PageRange pr;
@@ -325,8 +397,6 @@ void BookReader::paginateLines() {
         lineIndex += isImage ? consumes : 1;
     }
 
-    f.close();
-
     if (pageStart < _totalLines) {
         PageRange pr;
         pr.lineStart = pageStart;
@@ -335,8 +405,8 @@ void BookReader::paginateLines() {
     }
     _totalPages = _pages.size();
     if (_totalPages == 0) _totalPages = 1;
-    Serial.printf("Paginated: %d pages from %d lines (%d lines/page, image-aware)\n",
-                  _totalPages, _totalLines, _linesPerPage);
+    Serial.printf("Paginated: %d pages from %d lines (%d lines/page, %d images)\n",
+                  _totalPages, _totalLines, _linesPerPage, (int)_imageLines.size());
 }
 
 // Write a single line to the cache file, tracking its offset
@@ -350,8 +420,9 @@ void BookReader::wrapTextToFile(const String& text) {
     // Ensure cache directory exists
     if (!SD.exists(LINE_CACHE_DIR)) SD.mkdir(LINE_CACHE_DIR);
 
-    _lineCachePath = String(LINE_CACHE_DIR) + "/ch" + String(_currentChapter) + ".txt";
+    // _lineCachePath is chosen by loadChapter() (per book, chapter and layout)
     _lineOffsets.clear();
+    _imageLines.clear();
     _totalLines = 0;
 
     File f = SD.open(_lineCachePath, FILE_WRITE);
@@ -399,6 +470,7 @@ void BookReader::wrapTextToFile(const String& text) {
                     InlineImageInfo info;
                     if (inline_image_probe(_parser, _filepath, imgPath, _maxLineWidth, maxImgH, info)) {
                         info.linesConsumed = max(1, (info.displayH + lineH - 1) / lineH);
+                        _imageLines[_totalLines] = info.linesConsumed;
                         writeLine(f, _lineOffsets, inline_image_build_marker(
                             info.assetPath, info.displayW, info.displayH, info.linesConsumed));
                         _totalLines++;
