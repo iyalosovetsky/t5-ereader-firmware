@@ -99,7 +99,7 @@ void ui_reader_draw(BookReader& reader, ReaderRefreshState& refresh) {
 
         while (title.length() > 3 &&
                display_text_width(title.c_str()) > maxTitleW) {
-            title = title.substring(0, title.length() - 4) + "...";
+            title = text_shorten(title);
         }
         headerStr += title;
 
@@ -296,14 +296,14 @@ void ui_reader_menu_draw(BookReader& reader) {
     int maxMenuTitleW = W - MARGIN_X * 2;
     while (title.length() > 3 &&
            display_text_width(title.c_str()) > maxMenuTitleW) {
-        title = title.substring(0, title.length() - 4) + "...";
+        title = text_shorten(title);
     }
     String titleLine = title;
     if (reader.getAuthor().length() > 0) {
         titleLine = reader.getAuthor() + " • " + title;
     }
     while (titleLine.length() > 3 && display_text_width(titleLine.c_str()) > maxMenuTitleW) {
-        titleLine = titleLine.substring(0, titleLine.length() - 4) + "...";
+        titleLine = text_shorten(titleLine);
     }
     int tw = display_text_width(titleLine.c_str());
     display_draw_text((W - tw) / 2, 80, titleLine.c_str(), 0);
@@ -561,7 +561,7 @@ void ui_reader_toc_draw(BookReader& reader, int& tocScroll) {
         // Truncate by pixel width
         while (chTitle.length() > 3 &&
                display_text_width(chTitle.c_str()) > maxTitleW) {
-            chTitle = chTitle.substring(0, chTitle.length() - 4) + "...";
+            chTitle = text_shorten(chTitle);
         }
 
         char label[160];
@@ -678,7 +678,7 @@ void ui_reader_bookmarks_draw(BookReader& reader, int& bmScroll) {
         for (int i = bmScroll; i < (int)bmarks.size() && i < bmScroll + maxVisible; i++) {
             String label = String(i + 1) + ". " + bmarks[i].label;
             while (label.length() > 6 && display_text_width(label.c_str()) > W - MARGIN_X * 2 - 40) {
-                label = label.substring(0, label.length() - 4) + "...";
+                label = text_shorten(label);
             }
             display_draw_text(MARGIN_X, y + FONT_H - 8, label.c_str(), 0);
 

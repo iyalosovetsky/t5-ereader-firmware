@@ -50,6 +50,7 @@ struct TocEntry {
 
 class EpubParser {
 public:
+    String stripHtml(const char* html, size_t len);   // public for the debug console
     bool open(const char* filepath);
     void close();
 
@@ -92,6 +93,5 @@ private:
     bool parseNcx(const String& ncxPath);
     void buildSpineFallbackToc();
     int findSpineIndexForHref(const String& href) const;
-    String stripHtml(const char* html, size_t len);
     String resolveRelativePath(const String& base, const String& relative) const;
 };

@@ -922,29 +922,17 @@ static String decodeNumericEntity(const String& entity) {
 
     if (codepoint == 0) return "?";
 
-    // Common typographic characters → ASCII equivalents for e-paper readability
+    // Spaces and invisible characters; everything else is encoded to UTF-8
+    // below — the fonts carry Latin-1, Cyrillic and typographic punctuation
+    // (U+2010–203A, €, №), so dashes, quotes and ellipses are drawn as is.
     switch (codepoint) {
         case 160:   return " ";    // &nbsp;
         case 173:   return "";     // soft hyphen
         case 8194:  // en space
         case 8195:  // em space
         case 8201:  return " ";    // thin space
-        case 8211:  return " - ";  // en dash
-        case 8212:  return " -- "; // em dash
-        case 8216:  return "'";    // left single quote
-        case 8217:  return "'";    // right single quote
-        case 8218:  return ",";    // single low-9 quote
-        case 8220:  return "\"";   // left double quote
-        case 8221:  return "\"";   // right double quote
-        case 8222:  return "\"";   // double low-9 quote
-        case 8226:  return "* ";   // bullet
-        case 8230:  return "...";  // ellipsis
-        case 8242:  return "'";    // prime
-        case 8243:  return "\"";   // double prime
-        case 8249:  return "<";    // single left angle quote
-        case 8250:  return ">";    // single right angle quote
+        case 8203:  return "";     // zero width space
         case 8260:  return "/";    // fraction slash
-        case 8364:  return "EUR "; // euro sign
     }
 
     // Encode to UTF-8 for characters the font may support
@@ -1081,18 +1069,22 @@ static String decodeEntities(const String& input) {
                 if (lower == "&quot;")   { result += '"';  i = semi + 1; continue; }
                 if (lower == "&apos;")   { result += '\''; i = semi + 1; continue; }
                 if (lower == "&nbsp;")   { result += ' ';  i = semi + 1; continue; }
-                if (lower == "&mdash;")  { result += " -- "; i = semi + 1; continue; }
-                if (lower == "&ndash;")  { result += " - ";  i = semi + 1; continue; }
-                if (lower == "&lsquo;")  { result += '\''; i = semi + 1; continue; }
-                if (lower == "&rsquo;")  { result += '\''; i = semi + 1; continue; }
-                if (lower == "&ldquo;")  { result += '"';  i = semi + 1; continue; }
-                if (lower == "&rdquo;")  { result += '"';  i = semi + 1; continue; }
-                if (lower == "&hellip;") { result += "..."; i = semi + 1; continue; }
-                if (lower == "&bull;")   { result += "* ";  i = semi + 1; continue; }
+                if (lower == "&mdash;")  { result += "\u2014"; i = semi + 1; continue; }
+                if (lower == "&ndash;")  { result += "\u2013"; i = semi + 1; continue; }
+                if (lower == "&lsquo;")  { result += "\u2018"; i = semi + 1; continue; }
+                if (lower == "&rsquo;")  { result += "\u2019"; i = semi + 1; continue; }
+                if (lower == "&ldquo;")  { result += "\u201C"; i = semi + 1; continue; }
+                if (lower == "&laquo;")  { result += "\u00AB"; i = semi + 1; continue; }
+                if (lower == "&raquo;")  { result += "\u00BB"; i = semi + 1; continue; }
+                if (lower == "&bdquo;")  { result += "\u201E"; i = semi + 1; continue; }
+                if (lower == "&sbquo;")  { result += "\u201A"; i = semi + 1; continue; }
+                if (lower == "&rdquo;")  { result += "\u201D"; i = semi + 1; continue; }
+                if (lower == "&hellip;") { result += "\u2026"; i = semi + 1; continue; }
+                if (lower == "&bull;")   { result += "\u2022 "; i = semi + 1; continue; }
                 if (lower == "&trade;")  { result += "(TM)"; i = semi + 1; continue; }
-                if (lower == "&copy;")   { result += "(c)";  i = semi + 1; continue; }
-                if (lower == "&reg;")    { result += "(R)";  i = semi + 1; continue; }
-                if (lower == "&deg;")    { result += "deg";  i = semi + 1; continue; }
+                if (lower == "&copy;")   { result += "\u00A9"; i = semi + 1; continue; }
+                if (lower == "&reg;")    { result += "\u00AE"; i = semi + 1; continue; }
+                if (lower == "&deg;")    { result += "\u00B0"; i = semi + 1; continue; }
                 if (lower == "&shy;")    { result += "";     i = semi + 1; continue; }
 
                 // Numeric entities
@@ -1113,7 +1105,10 @@ static String decodeEntities(const String& input) {
 
 String EpubParser::stripHtml(const char* html, size_t len) {
     String result;
-    result.reserve(len / 2);
+    // Text never outgrows its HTML. Reserve all of it: growing a String char by char past its
+    // reservation reallocates the PSRAM block every 16 bytes, and in a 1 MB single-file EPUB
+    // («Артеміда»: 1 060 218 bytes of XHTML → 924 295 chars) those moves corrupted a byte every ~16.
+    if (!result.reserve(len + 1)) Serial.printf("stripHtml: cannot reserve %u bytes\n", (unsigned)len);
 
     bool inTag = false;
     bool inScript = false;

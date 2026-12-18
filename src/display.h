@@ -19,6 +19,10 @@ void display_update_reader_body(int x, int y, int w, int h, bool strongCleanup =
 void display_update_partial();        // partial update (no clear, no flash)
 void display_update_mode(bool fullRefresh);  // select mode
 int  display_text_width(const char* text);
+// Drop the last whole UTF-8 character (and a previous ellipsis) and append "…" — for fitting titles to a width
+String text_shorten(const String& s);
+// Portrait framebuffer, 540×960, 4 bpp packed (high nibble = even x); 0 = black, 15 = white
+const uint8_t* display_portrait_fb();
 int  display_font_height();
 int  display_font_ascender();
 int  display_width();

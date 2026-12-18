@@ -63,7 +63,21 @@ bool touch_init() {
     return true;
 }
 
+// Virtual finger for the USB debug console (debug_console.cpp): pressed until _injUntil
+static TouchPoint _injPt;
+static unsigned long _injUntil = 0;
+
+void touch_inject(int16_t x, int16_t y, unsigned long holdMs) {
+    _injPt.x = x; _injPt.y = y;
+    _injUntil = millis() + holdMs;
+}
+
 bool touch_read(TouchPoint &pt) {
+    if (_injUntil) {
+        if ((long)(millis() - _injUntil) < 0) { pt = _injPt; return true; }
+        _injUntil = 0;
+        return false;
+    }
     if (!_initialized) return false;
 
     if (!_touch.isPressed()) return false;

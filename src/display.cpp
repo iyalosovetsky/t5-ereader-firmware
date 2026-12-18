@@ -123,6 +123,20 @@ static inline uint8_t pget(int x, int y) {
     return (x & 1) ? (_pfb[idx] & 0x0F) : ((_pfb[idx] >> 4) & 0x0F);
 }
 
+// ─── UTF-8 helpers ─────────────────────────────────────────────────
+
+const uint8_t* display_portrait_fb() { return _pfb; }
+
+String text_shorten(const String& s) {
+    String t = s;
+    if (t.endsWith("\u2026") || t.endsWith("...")) t.remove(t.length() - 3);
+    int i = (int)t.length() - 1;
+    while (i > 0 && ((uint8_t)t[i] & 0xC0) == 0x80) i--;
+    if (i >= 0) t.remove(i);
+    t.trim();
+    return t + "\u2026";
+}
+
 // ─── UTF-8 decoder ─────────────────────────────────────────────────
 
 static uint32_t next_codepoint(const uint8_t** pp) {

@@ -18,7 +18,7 @@ static int countWords(const String& text) {
     bool inWord = false;
     for (int i = 0; i < (int)text.length(); i++) {
         char c = text[i];
-        bool isWordChar = isalnum((unsigned char)c) || c == '\'';
+        bool isWordChar = isalnum((unsigned char)c) || c == '\'' || (unsigned char)c >= 0x80;  // UTF-8 letters (Cyrillic)
         if (isWordChar && !inWord) {
             words++;
             inWord = true;
@@ -442,9 +442,12 @@ void BookReader::wrapTextToFile(const String& text) {
                 if (currentWidth + wordWidth > _maxLineWidth) {
                     String partial = currentLine;
                     int pw = currentWidth;
-                    for (int ci = 0; ci < (int)word.length(); ci++) {
-                        char ch[2] = { word[ci], 0 };
-                        int cw = display_text_width(ch);
+                    // Split by whole UTF-8 sequences, never inside a Cyrillic letter
+                    for (int ci = 0; ci < (int)word.length(); ) {
+                        int cl = 1;
+                        while (ci + cl < (int)word.length() && ((uint8_t)word[ci + cl] & 0xC0) == 0x80) cl++;
+                        String ch = word.substring(ci, ci + cl);
+                        int cw = display_text_width(ch.c_str());
                         if (pw + cw > _maxLineWidth && partial.length() > 0) {
                             writeLine(f, _lineOffsets, partial);
                             _totalLines++;
@@ -452,8 +455,9 @@ void BookReader::wrapTextToFile(const String& text) {
                             partial = "";
                             pw = 0;
                         }
-                        partial += word[ci];
+                        partial += ch;
                         pw += cw;
+                        ci += cl;
                     }
                     if (partial.length() > 0) { currentLine = partial; currentWidth = pw; }
                 } else {

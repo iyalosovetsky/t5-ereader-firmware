@@ -1,0 +1,137 @@
+#include "debug_console.h"
+#include <Arduino.h>
+#include "display.h"
+#include "touch.h"
+#include "config.h"
+#include <SD.h>
+#include "epub.h"
+#include <esp_rom_crc.h>
+#include <esp_heap_caps.h>
+#include <soc/soc_memory_types.h>
+#include "soc/usb_serial_jtag_struct.h"
+
+void debug_dump_page();
+bool usb_host_active();   // main.cpp: current reader page lines
+
+static String _line;
+static int _btn = 0;
+
+int debug_console_take_button() { int n = _btn; _btn = 0; return n; }
+
+static void cmd(const String& c, int appState) {
+    int x = 0, y = 0, ms = 0, n = 0;
+    if (c == "shot") {
+        const uint8_t* fb = display_portrait_fb();
+        const size_t len = PORTRAIT_W * PORTRAIT_H / 2;
+        if (!fb) { Serial.println("ERR no framebuffer"); return; }
+        Serial.printf("SHOT %d %d %u\n", PORTRAIT_W, PORTRAIT_H, (unsigned)len);
+        for (size_t i = 0; i < len; i += 4096) Serial.write(fb + i, min((size_t)4096, len - i));
+        Serial.print("\nEND\n");
+    } else if (sscanf(c.c_str(), "tap %d %d", &x, &y) == 2) {
+        touch_inject(x, y, 80); Serial.println("OK");
+    } else if ((n = sscanf(c.c_str(), "hold %d %d %d", &x, &y, &ms)) >= 2) {
+        touch_inject(x, y, n == 3 ? ms : 900); Serial.println("OK");
+    } else if (c.startsWith("btn")) {
+        _btn = c.length() > 4 ? c.substring(4).toInt() : 1; Serial.println("OK");
+    } else if (c == "page") {
+        debug_dump_page();
+        Serial.println("END");
+    } else if (c == "usb") {
+        uint32_t a = USB_SERIAL_JTAG.fram_num.sof_frame_index; delay(5);
+        uint32_t b = USB_SERIAL_JTAG.fram_num.sof_frame_index;
+        Serial.printf("USB frame %u -> %u active=%d\n", (unsigned)a, (unsigned)b, (int)usb_host_active());
+    } else if (c.startsWith("crc ")) {           // crc /books/x.epub — CRC32 файлу на SD
+        File f = SD.open(c.substring(4), FILE_READ);
+        if (!f) { Serial.println("CRC ERR open"); return; }
+        static uint8_t buf[4096]; uint32_t crc = 0; size_t total = 0; unsigned long t0 = millis();
+        while (int n = f.read(buf, sizeof buf)) { crc = esp_rom_crc32_le(crc, buf, n); total += n; }
+        f.close();
+        Serial.printf("CRC %08x %u %lums\n", (unsigned)crc, (unsigned)total, millis() - t0);
+    } else if (c.startsWith("head ")) {          // head <path> <offset> <n> — сирі байти файлу
+        int sp = c.indexOf(' ', 5); String path = c.substring(5, sp);
+        long off = 0, n = 0; sscanf(c.c_str() + sp + 1, "%ld %ld", &off, &n);
+        File f = SD.open(path, FILE_READ);
+        if (!f) { Serial.println("HEAD ERR"); return; }
+        f.seek(off); static uint8_t buf[4096]; n = f.read(buf, min(n, (long)sizeof buf)); f.close();
+        Serial.printf("HEAD %ld\n", n); Serial.write(buf, n); Serial.print("\nEND\n");
+    } else if (c.startsWith("zipcrc ")) {        // zipcrc <epub> <entry> — розпакувати readFile і звірити CRC
+        int sp = c.indexOf(' ', 7);
+        String path = c.substring(7, sp), name = c.substring(sp + 1);
+        ZipReader z;
+        if (!z.open(path.c_str())) { Serial.println("ZIPCRC ERR open"); return; }
+        uint32_t want = 0, cs = 0, us = 0; uint16_t m = 0;
+        z.getFileSignature(name.c_str(), want, cs, us, m);
+        size_t n = 0; unsigned long t0 = millis();
+        uint8_t* d = z.readFile(name.c_str(), &n);
+        if (!d) { Serial.println("ZIPCRC ERR read"); z.close(); return; }
+        uint32_t got = esp_rom_crc32_le(0, d, n);
+        Serial.printf("ZIPCRC got=%08x want=%08x size=%u method=%u %lums psram=%d\n", (unsigned)got, (unsigned)want,
+                      (unsigned)n, m, millis() - t0, (int)esp_ptr_external_ram(d));
+        free(d); z.close();
+    } else if (c == "wtest") {                   // запис 120 КБ рядками, як кеш рядків, і перевірка читанням
+        const char* path = "/books/.wtest.txt";
+        File f = SD.open(path, FILE_WRITE);
+        if (!f) { Serial.println("WTEST ERR open"); return; }
+        uint32_t crcW = 0; size_t total = 0;
+        for (int i = 0; total < 120000; i++) {
+            String line = "Рядок " + String(i) + " — перевірка запису ABCDEFGHIJ abcdefghij 0123456789";
+            f.print(line); f.print('\n');
+            crcW = esp_rom_crc32_le(crcW, (const uint8_t*)line.c_str(), line.length());
+            crcW = esp_rom_crc32_le(crcW, (const uint8_t*)"\n", 1);
+            total += line.length() + 1;
+        }
+        f.close();
+        f = SD.open(path, FILE_READ);
+        static uint8_t buf[4096]; uint32_t crcR = 0; size_t r = 0;
+        while (int n = f.read(buf, sizeof buf)) { crcR = esp_rom_crc32_le(crcR, buf, n); r += n; }
+        f.close();
+        Serial.printf("WTEST wrote=%u read=%u crcW=%08x crcR=%08x %s\n", (unsigned)total, (unsigned)r,
+                      (unsigned)crcW, (unsigned)crcR, crcW == crcR ? "OK" : "BAD");
+    } else if (c.startsWith("strip ")) {         // strip <epub> <entry> <needle> — stripHtml і шматок довкола needle
+        int a = c.indexOf(' ', 6), b = c.indexOf(' ', a + 1);
+        String path = c.substring(6, a), name = c.substring(a + 1, b), needle = c.substring(b + 1);
+        ZipReader z; size_t n = 0;
+        if (!z.open(path.c_str())) { Serial.println("STRIP ERR open"); return; }
+        uint8_t* d = z.readFile(name.c_str(), &n); z.close();
+        if (!d) { Serial.println("STRIP ERR read"); return; }
+        EpubParser p;
+        String t = p.stripHtml((const char*)d, n); free(d);
+        int at = t.indexOf(needle);
+        if (at < 0) at = 100;
+        String part = t.substring(max(0, at - 100), min((int)t.length(), at + 600));
+        Serial.printf("STRIP len=%u at=%d crc=%08x n=%u\n", (unsigned)t.length(), at,
+                      (unsigned)esp_rom_crc32_le(0, (const uint8_t*)t.c_str(), t.length()), (unsigned)part.length());
+        Serial.print(part); Serial.print("\nEND\n");
+    } else if (c.startsWith("ls ")) {
+        File d = SD.open(c.substring(3));
+        if (!d) { Serial.println("ERR"); return; }
+        for (File e = d.openNextFile(); e; e = d.openNextFile()) Serial.printf("LS %s %u\n", e.name(), (unsigned)e.size());
+        Serial.println("END");
+    } else if (c == "state") {
+        Serial.printf("STATE %d\n", appState);
+    } else if (c.length()) {
+        Serial.println("ERR ?");
+    }
+}
+
+void debug_console_poll(int appState) {
+    while (Serial.available()) {
+        char ch = (char)Serial.read();
+        if (ch == '\n' || ch == '\r') {
+            String c = _line; _line = ""; c.trim();
+            Serial.setTxTimeoutMs(2000);     // the host is reading: big replies (shot, head) must not be dropped
+            cmd(c, appState);
+            Serial.flush();
+            Serial.setTxTimeoutMs(0);
+        }
+        else if (_line.length() < 200) _line += ch;
+    }
+}
+
+bool usb_host_active() {
+    static uint32_t lastFrame = 0xFFFF;
+    static unsigned long lastChange = 0;
+    uint32_t f = USB_SERIAL_JTAG.fram_num.sof_frame_index;
+    if (f != lastFrame) { lastFrame = f; lastChange = millis(); }
+    return lastChange && millis() - lastChange < 500;
+}

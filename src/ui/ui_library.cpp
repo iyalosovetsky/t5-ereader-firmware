@@ -124,7 +124,7 @@ static void drawPosterNoCoverTile(const BookInfo& book, int x, int y, int w, int
     if (book.author.length() > 0) {
         String author = book.author;
         while (author.length() > 3 && display_text_width(author.c_str()) > w - 24) {
-            author = author.substring(0, author.length() - 4) + "...";
+            author = text_shorten(author);
         }
         int authorW = display_text_width(author.c_str());
         display_draw_text(x + (w - authorW) / 2, y + h - 68, author.c_str(), 8);
@@ -141,7 +141,7 @@ static void drawPosterNoCoverTile(const BookInfo& book, int x, int y, int w, int
     if (book.author.length() > 0) {
         String author = book.author;
         while (author.length() > 3 && display_text_width(author.c_str()) > w - 30) {
-            author = author.substring(0, author.length() - 4) + "...";
+            author = text_shorten(author);
         }
         int authorW = display_text_width(author.c_str());
         display_draw_text(x + (w - authorW) / 2, y + h - 48, author.c_str(), 8);
@@ -283,7 +283,7 @@ void ui_library_draw(
             int labelW = display_text_width("Continue Reading: ");
             int maxTitleW = W - MARGIN_X * 2 - labelW;
             while (contTitle.length() > 3 && display_text_width(contTitle.c_str()) > maxTitleW) {
-                contTitle = contTitle.substring(0, contTitle.length() - 4) + "...";
+                contTitle = text_shorten(contTitle);
             }
             display_draw_text(MARGIN_X + labelW, bannerY, contTitle.c_str(), 0);
             display_draw_hline(0, y + bannerH, W, 10);
@@ -345,7 +345,7 @@ void ui_library_draw(
             int labelW = display_text_width("Continue Reading: ");
             int maxTitleW = W - MARGIN_X * 2 - labelW;
             while (contTitle.length() > 3 && display_text_width(contTitle.c_str()) > maxTitleW) {
-                contTitle = contTitle.substring(0, contTitle.length() - 4) + "...";
+                contTitle = text_shorten(contTitle);
             }
             display_draw_text(MARGIN_X + labelW, bannerY, contTitle.c_str(), 0);
             display_draw_hline(0, y + bannerH, W, 10);
@@ -376,7 +376,7 @@ void ui_library_draw(
             title.trim();
             if (title.length() == 0) title = book.filepath;
             while (title.length() > 3 && display_text_width(title.c_str()) > titleMaxW) {
-                title = title.substring(0, title.length() - 4) + "...";
+                title = text_shorten(title);
             }
             display_draw_text(rowX + 10, itemY + titleBaselineY, title.c_str(), 0);
 
@@ -396,7 +396,7 @@ void ui_library_draw(
             }
             int metaMaxW = rowW - 20;
             while (info.length() > 3 && display_text_width(info.c_str()) > metaMaxW) {
-                info = info.substring(0, info.length() - 4) + "...";
+                info = text_shorten(info);
             }
             if (info.length() > 0) display_draw_text(rowX + 10, itemY + metaBaselineY, info.c_str(), 8);
         }

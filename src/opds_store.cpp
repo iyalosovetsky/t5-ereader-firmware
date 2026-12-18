@@ -312,7 +312,7 @@ void opds_store_draw() {
 
         int maxTitleW = W - MARGIN * 2 - btnW;
         while (title.length() > 3 && display_text_width(title.c_str()) > maxTitleW) {
-            title = title.substring(0, title.length() - 4) + "...";
+            title = text_shorten(title);
         }
         display_draw_text(MARGIN, y + FONT_H - 12, title.c_str(), 0);
 
@@ -322,7 +322,7 @@ void opds_store_draw() {
             String author = e.author;
             int maxAuthorW = W - MARGIN * 2 - btnW;
             while (author.length() > 3 && display_text_width(author.c_str()) > maxAuthorW) {
-                author = author.substring(0, author.length() - 4) + "...";
+                author = text_shorten(author);
             }
             display_draw_text(MARGIN, y + FONT_H + 18, author.c_str(), 6);
         }

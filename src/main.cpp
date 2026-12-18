@@ -1,3 +1,4 @@
+#include "debug_console.h"
 #include <Arduino.h>
 #include "config.h"
 #include "settings.h"
@@ -556,6 +557,9 @@ static bool canEnterLightSleep() {
     // Don't sleep if light sleep is explicitly disabled
     if (!lightSleepEnabled) return false;
 
+    // Connected to a computer: keep the USB console alive
+    if (usb_host_active()) return false;
+
     // Don't sleep in the first 3 seconds after boot (let display settle)
     if (millis() - bootTime < 3000) return false;
 
@@ -574,6 +578,9 @@ static bool canEnterLightSleep() {
 
 void setup() {
     Serial.begin(115200);
+    // USB-JTAG CDC: after the host has read once, every byte may wait 100 ms when nobody reads —
+    // with the port closed and logging on, loop() crawls. Drop output instead; the console raises it for transfers.
+    Serial.setTxTimeoutMs(0);
     delay(500);
     Serial.println("\n=== T5 E-Reader Firmware (Portrait) ===");
     debug_trace_boot_report();
@@ -818,7 +825,15 @@ static void buttonPageBackward() {
     }
 }
 
+void debug_dump_page() {
+    const auto& lines = reader.getPageLines();
+    Serial.printf("PAGE ch=%d page=%d/%d lines=%d\n", reader.getCurrentChapter(), reader.getCurrentPage(),
+                  reader.getTotalPages(), (int)lines.size());
+    for (const auto& l : lines) { Serial.print("|"); Serial.print(l); Serial.println("|"); }
+}
+
 void loop() {
+    debug_console_poll((int)appState);
     if (appState == STATE_WIFI) {
         wifi_upload_handle();
 
@@ -843,6 +858,13 @@ void loop() {
 
     // Poll top button (GPIO 21): single=next page, double=prev page, hold=sleep — active LOW
     bool btnPressed = (digitalRead(BUTTON_PIN) == LOW);
+    {   // діагностика: кожна зміна стану кнопки — у журнал
+        static int lastRaw = -1;
+        if ((int)btnPressed != lastRaw) {
+            Serial.printf("BTN %s t=%lu\n", btnPressed ? "LOW" : "HIGH", millis());
+            lastRaw = btnPressed;
+        }
+    }
     if (btnPressed && !btnWasPressed) {
         // Fresh press
         btnDownTime = millis();
@@ -865,6 +887,12 @@ void loop() {
         }
     }
     btnWasPressed = btnPressed;
+
+    // Virtual presses from the USB debug console
+    if (int vb = debug_console_take_button()) {
+        btnPressCount = vb;
+        lastBtnReleaseTime = millis() - DOUBLE_PRESS_WINDOW_MS;
+    }
 
     // Resolve single vs double press after the window expires
     if (btnPressCount > 0 && !btnPressed &&
@@ -1029,7 +1057,7 @@ void loop() {
 
     // Deep sleep check
     unsigned long sleepMs = (unsigned long)settings_get().sleepTimeoutMin * 60UL * 1000UL;
-    if (millis() - lastActivity > sleepMs) {
+    if (millis() - lastActivity > sleepMs && !usb_host_active()) {
         enterDeepSleep();
     }
 
