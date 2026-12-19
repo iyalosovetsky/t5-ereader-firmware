@@ -772,7 +772,9 @@ void setup() {
     // Top button is sleep / wake; middle button is for page turns.
     // Both are active LOW.
     pinMode(BUTTON_PIN, INPUT_PULLUP);
-    // PAGE_BUTTON_PIN removed — top button (GPIO 21) handles all input
+    // Корпус V6: BOOT (GPIO0) — друга звичайна кнопка поруч, «попередня сторінка». Strapping-пін: тримати
+    // під час скидання — режим прошивки; пробудження з глибокого сну лишається лише на GPIO21 (ext1).
+    pinMode(PAGE_BUTTON_PIN, INPUT_PULLUP);
 
     // Set wake cooldown if waking from sleep
     if (wakingFromSleep) {
@@ -1085,6 +1087,25 @@ void loop() {
     if (int vb = debug_console_take_button()) {
         btnPressCount = vb;
         lastBtnReleaseTime = millis() - DOUBLE_PRESS_WINDOW_MS;
+    }
+
+    // BOOT (GPIO0): коротке натискання — попередня сторінка (довге ігноруємо)
+    {
+        static bool bootWas = false;
+        static unsigned long bootDown = 0;
+        bool bootPressed = (digitalRead(PAGE_BUTTON_PIN) == LOW);
+        if (bootPressed && !bootWas) {
+            bootDown = millis();
+            lastTouchOrButtonTime = millis();
+        } else if (!bootPressed && bootWas) {
+            unsigned long held = millis() - bootDown;
+            if (held >= BUTTON_DEBOUNCE_MS && held < BUTTON_POWER_MS && millis() >= wakeCooldownEnd) {
+                Serial.println("BOOT button — previous page");
+                buttonPageBackward();
+            }
+        }
+        bootWas = bootPressed;
+        if (int vb = debug_console_take_boot()) { while (vb--) buttonPageBackward(); }
     }
 
     // Resolve single vs double press after the window expires

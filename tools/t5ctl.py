@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """USB debug console of the T5 reader (src/debug_console.cpp).
   t5ctl.py shot out.png          — screenshot of the portrait framebuffer
-  t5ctl.py tap X Y | hold X Y [MS] | btn [N] | state
+  t5ctl.py tap X Y | hold X Y [MS] | btn [N] | boot [N] | state
   t5ctl.py log [SECONDS]         — print serial output
 Several commands: t5ctl.py tap 270 480 -- sleep 2 -- shot a.png"""
 import sys, time, serial
@@ -51,7 +51,7 @@ def run(s, args):
         while time.time() < end:
             l = s.readline().decode("utf-8", "replace").rstrip()
             if l: print(l)
-    elif c in ("tap", "hold", "btn"): send(s, " ".join(args)); wait_line(s, "OK")
+    elif c in ("tap", "hold", "btn", "boot"): send(s, " ".join(args)); wait_line(s, "OK")
     elif c == "page":
         send(s, "page"); print(wait_line(s, "PAGE"))
         while True:

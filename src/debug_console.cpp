@@ -18,8 +18,10 @@ bool usb_host_active();   // main.cpp: current reader page lines
 
 static String _line;
 static int _btn = 0;
+static int _boot = 0;
 
 int debug_console_take_button() { int n = _btn; _btn = 0; return n; }
+int debug_console_take_boot() { int n = _boot; _boot = 0; return n; }
 
 static bool _passive = false;   // викликано з довгої операції: лише shot/state/heap
 
@@ -37,6 +39,8 @@ static void cmd(const String& c, int appState) {
         touch_inject(x, y, 80); Serial.println("OK");
     } else if ((n = sscanf(c.c_str(), "hold %d %d %d", &x, &y, &ms)) >= 2) {
         touch_inject(x, y, n == 3 ? ms : 900); Serial.println("OK");
+    } else if (c.startsWith("boot")) {           // boot [N] — N натискань кнопки BOOT (попередня сторінка)
+        _boot = c.length() > 5 ? c.substring(5).toInt() : 1; Serial.println("OK");
     } else if (c.startsWith("btn")) {
         _btn = c.length() > 4 ? c.substring(4).toInt() : 1; Serial.println("OK");
     } else if (c == "page") {
