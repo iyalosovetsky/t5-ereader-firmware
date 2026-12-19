@@ -1,5 +1,6 @@
 #include "library.h"
 #include "calibre_index.h"
+#include "sleep_image.h"
 #include "sync.h"
 #include "config.h"
 #include "epub.h"
@@ -130,6 +131,7 @@ bool library_init(int attempts) {
     storageReady &= ensure_dir(PROGRESS_DIR, "reading progress cache");
     storageReady &= ensure_dir(LINE_CACHE_DIR, "line cache");
     storageReady &= ensure_dir(SLEEP_IMAGES_DIR, "sleep images");
+    ensure_dir(SPLASH_IMAGES_DIR, "splash images");     // свої стартові картинки (порожньо — беремо з /sleep)
 
     if (!storageReady) {
         Serial.println("Storage: one or more app folders are unavailable; continuing with existing fallbacks");

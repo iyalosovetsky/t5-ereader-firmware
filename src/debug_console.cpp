@@ -23,6 +23,7 @@ void debug_sd_drop(int holdSec, int fakeStatus);   // main.cpp
 void debug_jump(int spine, const String& quote);   // main.cpp
 void debug_print_resets();   // main.cpp
 void debug_deep_sleep(int sec);   // main.cpp
+void debug_splash(bool on);       // main.cpp
 bool usb_host_active();   // main.cpp: current reader page lines
 
 extern "C" volatile uint32_t epd_i2s_timeouts, epd_rmt_timeouts, epd_task_fails, epd_frame_timeouts;
@@ -57,6 +58,8 @@ static void cmd(const String& c, int appState) {
     } else if (c.startsWith("dsleep")) {         // dsleep N — глибокий сон, як від кнопки, з пробудженням за N с
         Serial.println("OK"); Serial.flush();
         debug_deep_sleep(c.length() > 7 ? c.substring(7).toInt() : 20);
+    } else if (c == "splash" || c == "unsplash") {   // стартовий екран лише в кадр — для знімка (shot)
+        debug_splash(c == "splash");
     } else if (c == "page") {
         debug_dump_page();
         Serial.println("END");

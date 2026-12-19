@@ -203,7 +203,7 @@ static void append_sleep_images_from_dir(std::vector<String>& paths, const char*
     dir.close();
 }
 
-static std::vector<String> list_sleep_images() {
+static std::vector<String> list_sleep_images(const char* dir = SLEEP_IMAGES_DIR) {
     std::vector<String> paths;
 
     if (SD.cardType() == CARD_NONE) {
@@ -211,12 +211,11 @@ static std::vector<String> list_sleep_images() {
         return paths;
     }
 
-    // Load sleep images only from the configured SD-card sleep directory.
-    append_sleep_images_from_dir(paths, SLEEP_IMAGES_DIR);
+    append_sleep_images_from_dir(paths, dir);
 
     std::sort(paths.begin(), paths.end());
     paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
-    Serial.printf("Sleep: %d total image candidates from %s\n", (int)paths.size(), SLEEP_IMAGES_DIR);
+    Serial.printf("Sleep: %d total image candidates from %s\n", (int)paths.size(), dir);
     return paths;
 }
 
@@ -344,6 +343,33 @@ static bool render_default_sleep_screen() {
 
     display_update_sleep();
     return true;
+}
+
+// Наступна картинка з теки (по колу, номер у NVS під ключем key) — лише в кадр. false — жодна не вдалась.
+static bool render_next_from(const std::vector<String>& images, const char* key) {
+    if (images.empty()) return false;
+    g_prefs.begin("ereader", false);
+    uint32_t idx = g_prefs.getUInt(key, 0);
+    g_prefs.putUInt(key, (idx + 1) % images.size());
+    g_prefs.end();
+    for (size_t attempt = 0; attempt < images.size(); ++attempt) {
+        String path = images[(idx + attempt) % images.size()];
+        File file;
+        size_t size = 0;
+        if (!open_image_file(path, &file, &size)) continue;
+        display_fill_screen(15);
+        bool ok = render_image_file(path, file, size);
+        file.close();
+        if (ok) { Serial.printf("Splash: %s\n", path.c_str()); return true; }
+    }
+    return false;
+}
+
+bool splash_image_render() {
+    if (SD.cardType() == CARD_NONE) return false;
+    std::vector<String> own = list_sleep_images(SPLASH_IMAGES_DIR);
+    if (!own.empty()) return render_next_from(own, "splashImgIdx");
+    return render_next_from(list_sleep_images(SLEEP_IMAGES_DIR), "splashSlpIdx");
 }
 
 bool sleep_image_show_next() {

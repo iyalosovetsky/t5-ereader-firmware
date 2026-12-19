@@ -159,60 +159,51 @@ static void drawBottomBarSplit(const char* left, const char* right) {
     display_draw_text(W * 3 / 4 - rw / 2, barY + FOOTER_HEIGHT - 12, right, 3);
 }
 
+// Стартовий екран (холодний старт без відкритої книжки): картинка з /splash на картці (або з /sleep), знизу —
+// невеликий «Запуск…», версія — дрібно в куті. Картинок немає — гном посередині, без рамки.
 static void drawGnomeSplash(const char* statusMsg = "Запуск…") {
     display_fill_screen(15);
-
-    for (int y = 0; y < SPLASH_ART_HEIGHT; ++y) {
-        int rowOffset = y * ((SPLASH_WIDTH + 7) / 8);
-        for (int x = 0; x < SPLASH_WIDTH; ++x) {
-            uint8_t byte = pgm_read_byte(&GNOME_SPLASH_BITMAP[rowOffset + (x / 8)]);
-            bool black = (byte & (0x80 >> (x & 7))) == 0;
-            display_draw_pixel(x, y, black ? 0 : 15);
+    bool pic = library_sd_mounted() && splash_image_render();
+    if (!pic) {
+        int top = (H - SPLASH_ART_HEIGHT) / 2 - 40;
+        for (int y = 0; y < SPLASH_ART_HEIGHT; ++y) {
+            int rowOffset = y * ((SPLASH_WIDTH + 7) / 8);
+            for (int x = 0; x < SPLASH_WIDTH; ++x) {
+                uint8_t byte = pgm_read_byte(&GNOME_SPLASH_BITMAP[rowOffset + (x / 8)]);
+                if ((byte & (0x80 >> (x & 7))) == 0) display_draw_pixel(x, top + y, 0);
+            }
         }
     }
-
-    const int frameLeft[] = {6, 7, 8};
-    const int frameRight[] = {531, 532, 533};
-    const int footerTop = SPLASH_ART_HEIGHT;
-    const int footerBottom = H - 1;
-    const int separatorY1 = footerTop + 4;
-    const int separatorY2 = footerTop + 9;
-    const int borderTop = separatorY2 + 1;
-    const int borderHeight = footerBottom - borderTop - 7;
-    const int bottomY1 = H - 8;
-    const int bottomY2 = H - 3;
-    const int frameWidth = frameRight[2] - frameLeft[0] + 1;
-
-    for (int x : frameLeft) {
-        display_draw_vline(x, borderTop, borderHeight, 0);
-    }
-    for (int x : frameRight) {
-        display_draw_vline(x, borderTop, borderHeight, 0);
-    }
-
-    display_draw_hline(frameLeft[0], separatorY1, frameWidth, 0);
-    display_draw_hline(frameLeft[0], separatorY2, frameWidth, 0);
-    display_draw_hline(frameLeft[0], bottomY1, frameWidth, 0);
-    display_draw_hline(frameLeft[0], bottomY2, frameWidth, 0);
-
-    // Text coordinates are baseline-based. The old version baseline was set to
-    // SPLASH_ART_HEIGHT + 95, which put it at y=955 with an 860px crop — only
-    // a few pixels above the bottom edge, so the glyphs were effectively drawn
-    // off-screen. Use a footer-specific layout and the small UI font so both
-    // lines fit cleanly in the reserved splash footer.
     display_set_font_size(1);
-    const int splashFontH = display_font_height();
-    const int versionY = bottomY1 - 10;
-    const int statusY = max(separatorY2 + splashFontH + 10, versionY - splashFontH - 10);
-
-    int statusW = display_text_width(statusMsg);
-    display_draw_text((SPLASH_WIDTH - statusW) / 2, statusY, statusMsg, 4);
-
+    int sw = display_text_width(statusMsg);
+    int bw = sw + 44, bh = 42, bx = (W - bw) / 2, by = H - 110;
+    display_draw_filled_rect(bx, by, bw, bh, 15);                  // світла плашка — видно на будь-якій картинці
+    if (pic) display_draw_rect(bx, by, bw, bh, 10);
+    display_draw_text((W - sw) / 2, by + 29, statusMsg, 4);
     const char* verStr = display_version_text();
     int vw = display_text_width(verStr);
-    display_draw_text((SPLASH_WIDTH - vw) / 2, versionY, verStr, 8);
-
+    display_draw_filled_rect(W - vw - 22, H - 36, vw + 16, 30, 15);
+    display_draw_text(W - vw - 14, H - 14, verStr, 9);
     display_set_font_size(2);
+}
+
+// Консоль splash / unsplash: намалювати стартовий екран лише в кадр (без оновлення панелі) — для знімка,
+// тоді повернути кадр як був; людина, що читає, нічого не бачить
+static uint8_t* _fbBackup = nullptr;
+void debug_splash(bool on) {
+    const size_t n = PORTRAIT_W * PORTRAIT_H / 2;
+    uint8_t* fb = (uint8_t*)display_portrait_fb();
+    if (!fb) return;
+    if (on) {
+        if (!_fbBackup) _fbBackup = (uint8_t*)ps_malloc(n);
+        if (_fbBackup) memcpy(_fbBackup, fb, n);
+        display_push_font();
+        drawGnomeSplash();
+        display_pop_font();
+    } else if (_fbBackup) {
+        memcpy(fb, _fbBackup, n);
+    }
+    Serial.println("OK");
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -986,7 +977,8 @@ void setup() {
     }
 
     if (!wakingFromSleep && !coldResume) {
-        // Cold boot without an open book: show gnome splash screen.
+        // Cold boot without an open book: splash (картинка з картки — тому картку спершу)
+        library_init();
         display_clear();
         drawGnomeSplash();
         display_update();
@@ -1008,7 +1000,7 @@ void setup() {
     debug_trace_mark("setup:after_touch_init");
 
     debug_trace_mark("setup:before_library_init");
-    if (!library_init()) {
+    if (!library_sd_mounted() && !library_init()) {
         {   // для діагностики: скільки разів і коли картка не змонтувалась на старті (консоль: resets)
             Preferences d;
             d.begin("diag", false);
@@ -1606,6 +1598,27 @@ void loop() {
     // Наступний розділ — у фоні, поки людина читає цей (1,5 с без дотиків після сторінки)
     if (appState == STATE_READER && !needsRedraw && millis() - lastTouchOrButtonTime > 1500) reader.prefetchTick();
 
+    // Малюнки Кіри для старту й сну: раз на 6 годин (за годинником з сервера), коли людина не торкається
+    {
+        int f = 0, k = 0;
+        if (sync_art_take(f, k) && clock_valid()) {
+            Preferences ap;
+            ap.begin("ereader", false);
+            ap.putUInt("artT", (uint32_t)time(nullptr));
+            ap.end();
+        }
+        static unsigned long lastArtCheck = 0;
+        if ((appState == STATE_LIBRARY || appState == STATE_READER) && !needsRedraw && clock_valid() &&
+            library_sd_mounted() && millis() - lastTouchOrButtonTime > 3000 && millis() - lastArtCheck > 60000) {
+            lastArtCheck = millis();
+            Preferences ap;
+            ap.begin("ereader", true);
+            uint32_t artT = ap.getUInt("artT", 0);
+            ap.end();
+            if ((uint32_t)time(nullptr) - artT > 6u * 3600u) sync_art_async(8);
+        }
+    }
+
     // Перелік Calibre: оновлювати у фоні, поки людина в бібліотеці чи пошуку (не частіше ніж раз на 10 хв)
     if ((appState == STATE_LIBRARY || appState == STATE_SEARCH) && !needsRedraw && library_sd_mounted())
         calibre_index_refresh();
@@ -1639,7 +1652,8 @@ void loop() {
     }
 
     // Позиція з сервера — у фоні, коли сторінка вже на екрані
-    if (!needsRedraw && appState == STATE_READER && reader.getFilepath().length() && reader.takeSyncPending())
+    if (!needsRedraw && appState == STATE_READER && reader.getFilepath().length() && sync_idle() &&
+        reader.takeSyncPending())
         sync_pull_async(sync_book_id(reader.getFilepath()));
     {
         int id = -1;

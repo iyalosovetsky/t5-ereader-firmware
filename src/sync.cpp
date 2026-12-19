@@ -5,6 +5,8 @@
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
+#include <SD.h>
+#include "config.h"
 #include "ui/ui_status.h"
 
 static const char* DATE_HDR[] = {"Date"};   // годинник плати — з часу сервера
@@ -197,6 +199,7 @@ bool sync_pull_take(int& bookId, RemotePos& out) {
 }
 
 bool sync_busy() { return _asyncState == 1; }
+bool sync_idle() { return _asyncState == 0; }
 
 void sync_wait_idle(unsigned long maxMs) {
     unsigned long t0 = millis();
@@ -270,6 +273,97 @@ bool sync_index_take(uint8_t*& buf, size_t& len) {
     buf = _idxBuf;
     len = _idxLen;
     _idxBuf = nullptr;
+    _asyncState = 0;
+    return true;
+}
+
+// ─── Малюнки Кіри для старту й сну ──────────────────────────────────────
+static int _artN = 8, _artFetched = 0, _artKept = 0;
+
+static bool fetchToFile(const String& url, const String& path) {
+    HTTPClient http;
+    http.setTimeout(8000);
+    if (!http.begin(url)) return false;
+    int code = http.GET();
+    bool ok = false;
+    if (code == 200) {
+        String tmp = path + ".part";
+        File f = SD.open(tmp, FILE_WRITE);
+        if (f) {
+            int total = http.getSize();
+            int n = http.writeToStream(&f);
+            f.close();
+            ok = n > 0 && (total < 0 || n == total);
+            if (ok) { SD.remove(path); ok = SD.rename(tmp, path); }
+            if (!ok) SD.remove(tmp);
+        }
+    }
+    http.end();
+    return ok;
+}
+
+static void artTask(void*) {
+    unsigned long t0 = millis();
+    std::vector<String> names;
+    int code = -1;
+    if (sync_wifi_on()) {
+        HTTPClient http;
+        http.setTimeout(8000);
+        if (http.begin(String(HOME_SERVER) + "/t5/art?n=" + _artN)) {
+            code = http.GET();
+            if (code == 200) {
+                DynamicJsonDocument doc(8192);
+                if (!deserializeJson(doc, http.getString()))
+                    for (JsonObject a : doc["art"].as<JsonArray>()) names.push_back(String((const char*)(a["name"] | "")));
+            }
+        }
+        http.end();
+        for (const String& n : names) {
+            if (!n.length()) continue;
+            String path = String(SLEEP_IMAGES_DIR) + "/kira_" + n + ".png";
+            if (SD.exists(path)) { _artKept++; continue; }
+            if (fetchToFile(String(HOME_SERVER) + "/t5/art/" + n + ".png", path)) _artFetched++;
+        }
+    }
+    sync_wifi_off();
+    if (!names.empty()) {                              // з попереднього набору, яких немає в новому, — прибрати
+        File dir = SD.open(SLEEP_IMAGES_DIR);
+        std::vector<String> drop;
+        for (File e = dir ? dir.openNextFile() : File(); e; e = dir.openNextFile()) {
+            String nm = e.name();
+            int sl = nm.lastIndexOf('/');
+            if (sl >= 0) nm = nm.substring(sl + 1);
+            e.close();
+            if (!nm.startsWith("kira_")) continue;
+            bool keep = false;
+            for (const String& n : names) if (nm == "kira_" + n + ".png") keep = true;
+            if (!keep) drop.push_back(String(SLEEP_IMAGES_DIR) + "/" + nm);
+        }
+        if (dir) dir.close();
+        for (const String& p : drop) SD.remove(p);
+    }
+    Serial.printf("ART: /t5/art → %d, нових %d, лишилось %d, за %lu мс\n", code, _artFetched, _artKept, millis() - t0);
+    _asyncState = 2;
+    vTaskDelete(nullptr);
+}
+
+bool sync_art_async(int n) {
+    if (_asyncState != 0) return false;
+    _asyncKind = 3;
+    _artN = n;
+    _artFetched = _artKept = 0;
+    _asyncState = 1;
+    if (xTaskCreatePinnedToCore(artTask, "kiraart", 12288, nullptr, 1, nullptr, 0) != pdPASS) {
+        _asyncState = 0;
+        return false;
+    }
+    return true;
+}
+
+bool sync_art_take(int& fetched, int& kept) {
+    if (_asyncState != 2 || _asyncKind != 3) return false;
+    fetched = _artFetched;
+    kept = _artKept;
     _asyncState = 0;
     return true;
 }
