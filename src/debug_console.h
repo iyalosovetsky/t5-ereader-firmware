@@ -6,6 +6,8 @@
 //   btn [N]       → N presses of the top button: 1 = next page, 2 = previous page
 //   state         → "STATE <n>"
 void debug_console_poll(int appState);
+// Із довгої операції (відкриття книжки): лише shot/state/heap, решта — BUSY
+void debug_console_poll_passive(int appState);
 // Pending virtual button presses (consumed by loop())
 int debug_console_take_button();
 // A USB host (not just a charger) is talking to the board: SOF frames are arriving.

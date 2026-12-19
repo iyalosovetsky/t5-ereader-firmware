@@ -65,6 +65,11 @@ def run(s, args):
         send(s, f"strip {args[1]} {args[2]} {args[3]}"); h = wait_line(s, "STRIP", 120); print(h)
         n = int(h.split("n=")[1].split()[0]); data = s.read(n); sys.stdout.write(data.decode("utf-8", "replace") + "\n")
     elif c == "rm": send(s, "rm " + " ".join(args[1:])); print(wait_line(s, "RM"))
+    elif c == "resets":
+        send(s, "resets")
+        while (l := wait_line(s, "")) != "END":
+            if l.startswith("RESETS"): print(l)
+    elif c == "heap": send(s, "heap"); print(wait_line(s, "HEAP"))
     elif c == "crc": send(s, "crc " + " ".join(args[1:])); print(wait_line(s, "CRC", 120))
     elif c == "head":
         send(s, f"head {args[1]} {args[2] if len(args) > 2 else 0} {args[3] if len(args) > 3 else 2000}")

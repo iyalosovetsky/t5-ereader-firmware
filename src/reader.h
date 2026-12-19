@@ -24,6 +24,11 @@ struct ReaderLocation {
 // ChapterCache removed — wrapped lines are now stored on SD card
 // to avoid heap exhaustion on chapters with 500+ lines.
 
+// Етапи довгих операцій (розпакування, розбивка на рядки, синхронізація) для екрана «Відкриваю».
+// canStart=false — показати, лише якщо екран уже на виду (швидкі етапи не мають його викликати).
+typedef void (*ReaderProgressFn)(const char* stage, int pct, bool canStart);
+void reader_set_progress(ReaderProgressFn fn);
+
 class BookReader {
 public:
     bool openBook(const char* filepath);

@@ -29,4 +29,6 @@ int  display_width();
 int  display_height();
 void display_set_font_size(int sizeLevel);        // 0-6: XS,S,M,ML,L,XL,XXL (legacy, sans only)
 void display_set_font(int sizeLevel, bool serif);  // 0-6 size level, serif/sans toggle
+void display_push_font();             // зберегти поточний шрифт (індикатор поверх верстки)
+void display_pop_font();              // повернути збережений
 void display_power_off();             // ensure EPD power rail is off

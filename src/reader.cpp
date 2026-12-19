@@ -14,6 +14,13 @@
 
 static Preferences _prefs;
 
+static ReaderProgressFn _progressFn = nullptr;
+void reader_set_progress(ReaderProgressFn fn) { _progressFn = fn; }
+static void progress(const char* stage, int pct, bool canStart = true) {
+    if (_progressFn) _progressFn(stage, pct, canStart);
+}
+static void stripProgress(int pct) { progress("Розбираю текст", pct); }
+
 // Whole chapters: single-file EPUBs keep the entire book in one spine item (Артеміда: 918 K chars,
 // 1516 pages — 12 s to wrap once, then the per-book line cache). 120 K used to cut such books to ~1/8.
 static const int MAX_WRAP_TEXT_CHARS = 2000000;
@@ -164,7 +171,10 @@ void BookReader::loadChapter(int chapter) {
     }
 
     debug_trace_mark("reader:loadChapter:before_getText", String(chapter));
+    progress("Розпаковую розділ", -1);
+    epub_set_strip_progress(stripProgress);
     String text = _parser.getChapterText(chapter);
+    epub_set_strip_progress(nullptr);
     unsigned long tLoad1 = millis();
     debug_trace_mark("reader:loadChapter:after_getText", String(text.length()));
     Serial.printf("Chapter %d: text %d chars (heap: %d)\n",
@@ -449,7 +459,11 @@ void BookReader::wrapTextToFile(const String& text) {
     unsigned long lastYieldMs = millis();
     while (start < textLen) {
         unsigned long nowMs = millis();
-        if (nowMs - lastYieldMs >= 50) { yield(); lastYieldMs = nowMs; }
+        if (nowMs - lastYieldMs >= 50) {
+            yield();
+            lastYieldMs = nowMs;
+            progress("Розбиваю на рядки", (int)((int64_t)start * 100 / textLen));
+        }
 
         int nl = workingText.indexOf('\n', start);
         if (nl < 0) nl = textLen;
@@ -994,6 +1008,7 @@ bool BookReader::jumpToQuote(int spine, const String& quote) {
 bool BookReader::syncPull() {
     int id = sync_book_id(_filepath);
     if (id < 0) return false;
+    progress("Синхронізую позицію", -1, false);
     RemotePos r = sync_pull(id);
     sync_wifi_off();
     if (!r.ok || r.quote.length() == 0 || r.t <= _syncT + 3) return false;   // нового немає або це наш запис

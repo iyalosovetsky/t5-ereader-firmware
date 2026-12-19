@@ -1,4 +1,5 @@
 #include "debug_console.h"
+#include <esp_system.h>
 #include <Arduino.h>
 #include "config.h"
 #include "settings.h"
@@ -222,8 +223,62 @@ static void updateFilteredIndices() {
     filteredIndices = library_filter(books, libraryFilter);
 }
 
+// ─── Причини перезапусків (NVS «diag»: останні 5) ────────────────────
+static String _bootWarning;      // минулий старт — після збою: показати в бібліотеці один раз
+
+static const char* resetName(int r) {
+    switch (r) {
+        case ESP_RST_POWERON:  return "POWERON";
+        case ESP_RST_SW:       return "SW";
+        case ESP_RST_PANIC:    return "PANIC";
+        case ESP_RST_INT_WDT:  return "INT_WDT";
+        case ESP_RST_TASK_WDT: return "TASK_WDT";
+        case ESP_RST_WDT:      return "WDT";
+        case ESP_RST_DEEPSLEEP:return "DEEPSLEEP";
+        case ESP_RST_BROWNOUT: return "BROWNOUT";
+        default:               return "OTHER";
+    }
+}
+
+static void recordResetReason() {
+    int r = (int)esp_reset_reason();
+    Preferences d;
+    d.begin("diag", false);
+    uint32_t n = d.getUInt("n", 0) + 1;
+    d.putUInt("n", n);
+    char key[4];
+    snprintf(key, sizeof key, "r%u", (unsigned)(n % 5));
+    d.putString(key, String(n) + " " + resetName(r));
+    d.end();
+    Serial.printf("RESET #%u: %s (%d)\n", (unsigned)n, resetName(r), r);
+    if (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT || r == ESP_RST_BROWNOUT)
+        _bootWarning = String("Минулого разу — збій (") + resetName(r) + ")";
+}
+
+void debug_print_resets() {
+    Preferences d;
+    d.begin("diag", true);
+    uint32_t n = d.getUInt("n", 0);
+    for (uint32_t i = (n > 4 ? n - 4 : 1); i <= n; i++) {
+        char key[4];
+        snprintf(key, sizeof key, "r%u", (unsigned)(i % 5));
+        Serial.printf("RESETS %s\n", d.getString(key, "?").c_str());
+    }
+    d.end();
+}
+
 static void drawLibraryScreen() {
     ui_library_draw(books, libraryScroll, (int)libraryFilter, filteredIndices, firstLibraryDraw);
+    if (_bootWarning.length()) {          // смужка над нижніми кнопками, один раз після збою
+        int y = H - FOOTER_HEIGHT - 44;
+        display_draw_filled_rect(0, y, W, 40, 0);
+        display_set_font_size(1);
+        int tw = display_text_width(_bootWarning.c_str());
+        display_draw_text((W - tw) / 2, y + 29, _bootWarning.c_str(), 15);
+        display_set_font_size(2);
+        display_update_reader_body(0, y, W, 40);
+        _bootWarning = "";
+    }
     needsRedraw = false;
 }
 
@@ -231,7 +286,71 @@ static void drawLibraryScreen() {
 // Reader screen
 // ═══════════════════════════════════════════════════════════════════
 
+// ─── Екран «Відкриваю…»: етапи довгого відкриття книжки чи розділу ───
+// Показується лише на повільному шляху (без кешу рядків): кеш-хіт відкривається за ~0,3 с без нього.
+// E-paper повільний — смужка оновлюється частково й не частіше разу на секунду.
+static bool _progShown = false;
+static unsigned long _progLast = 0;
+static String _progStage;
+static const int PROG_Y = 470, PROG_H = 170;
+
+static void drawProgressBody(const char* stage, int pct) {
+    display_draw_filled_rect(0, PROG_Y, W, PROG_H, 15);
+    display_set_font_size(2);
+    int sw = display_text_width(stage);
+    display_draw_text((W - sw) / 2, PROG_Y + 40, stage, 0);
+    int bx = 70, bw = W - 140, by = PROG_Y + 70, bh = 18;
+    display_draw_rect(bx, by, bw, bh, 0);
+    if (pct >= 0) {
+        display_draw_filled_rect(bx + 3, by + 3, (bw - 6) * min(pct, 100) / 100, bh - 6, 0);
+        char p[8];
+        snprintf(p, sizeof p, "%d%%", min(pct, 100));
+        display_set_font_size(1);
+        int pw = display_text_width(p);
+        display_draw_text((W - pw) / 2, by + bh + 40, p, 6);
+    } else {
+        display_draw_filled_rect(bx + 3, by + 3, bw - 6, bh - 6, 12);   // невідомо скільки — сіра смужка
+    }
+}
+
+static void openingProgress(const char* stage, int pct, bool canStart) {
+    debug_console_poll_passive((int)appState);     // знімки екрана під час відкриття (tools/t5ctl.py shot)
+    if (!stage || (!_progShown && !canStart)) return;
+    unsigned long now = millis();
+    bool newStage = _progStage != stage;
+    if (_progShown && !newStage && now - _progLast < 1000) return;
+    display_push_font();
+    if (!_progShown) {
+        display_fill_screen(15);
+        display_set_font_size(4);
+        String t = reader.getTitle();
+        while (t.length() > 3 && display_text_width(t.c_str()) > W - 60) t = text_shorten(t);
+        int tw = display_text_width(t.c_str());
+        display_draw_text((W - tw) / 2, 330, t.c_str(), 0);
+        display_set_font_size(2);
+        String a = reader.getAuthor();
+        while (a.length() > 3 && display_text_width(a.c_str()) > W - 60) a = text_shorten(a);
+        int aw = display_text_width(a.c_str());
+        display_draw_text((W - aw) / 2, 390, a.c_str(), 6);
+        drawProgressBody(stage, pct);
+        display_update_fast();
+        _progShown = true;
+    } else {
+        drawProgressBody(stage, pct);
+        display_update_reader_body(0, PROG_Y, W, PROG_H);
+    }
+    display_pop_font();
+    Serial.printf("PROGRESS %s %d%% (%lums)\n", stage, pct, millis() - now);
+    _progLast = millis();
+    _progStage = stage;
+}
+
 static void drawReaderScreen() {
+    if (_progShown) {                     // після екрана «Відкриваю» — повне очищення від привидів
+        _progShown = false;
+        _progStage = "";
+        readerRefresh.chapterJump = true;
+    }
     ui_reader_draw(reader, readerRefresh);
     needsRedraw = false;
 }
@@ -582,6 +701,7 @@ void setup() {
     // USB-JTAG CDC: after the host has read once, every byte may wait 100 ms when nobody reads —
     // with the port closed and logging on, loop() crawls. Drop output instead; the console raises it for transfers.
     Serial.setTxTimeoutMs(0);
+    reader_set_progress(openingProgress);
     delay(500);
     Serial.println("\n=== T5 E-Reader Firmware (Portrait) ===");
     debug_trace_boot_report();
@@ -591,6 +711,7 @@ void setup() {
     bool wakingFromSleep = (wakeReason == ESP_SLEEP_WAKEUP_EXT1 ||
                             wakeReason == ESP_SLEEP_WAKEUP_TIMER);
     Serial.printf("Wakeup cause: %d (fromSleep=%d)\n", (int)wakeReason, wakingFromSleep);
+    recordResetReason();
 
     // Top button is sleep / wake; middle button is for page turns.
     // Both are active LOW.

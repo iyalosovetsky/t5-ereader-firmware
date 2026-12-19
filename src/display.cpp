@@ -38,6 +38,9 @@ static const GFXfont* _serif_fonts[] = {
 };
 static const int FONT_SIZE_COUNT = 5;
 static const GFXfont* _font = &FiraSansM;  // default (level 2 = M)
+static const GFXfont* _savedFont = nullptr;
+void display_push_font() { _savedFont = _font; }
+void display_pop_font() { if (_savedFont) _font = _savedFont; _savedFont = nullptr; }
 
 // Full refresh counter — every N partial updates, do a full refresh
 static int _partialCount = 0;

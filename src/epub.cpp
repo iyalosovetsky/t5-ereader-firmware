@@ -1108,6 +1108,9 @@ static String decodeEntities(const String& input) {
     return result;
 }
 
+static void (*_stripProgress)(int) = nullptr;
+void epub_set_strip_progress(void (*fn)(int pct)) { _stripProgress = fn; }
+
 String EpubParser::stripHtml(const char* html, size_t len) {
     String result;
     // Text never outgrows its HTML. Reserve all of it: growing a String char by char past its
@@ -1131,6 +1134,7 @@ String EpubParser::stripHtml(const char* html, size_t len) {
             if (nowMs - lastYieldMs >= 50) {
                 yield();
                 lastYieldMs = nowMs;
+                if (_stripProgress) _stripProgress((int)((uint64_t)i * 100 / len));
             }
         }
 

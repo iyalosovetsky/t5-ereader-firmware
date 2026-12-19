@@ -11,6 +11,7 @@
 #include "soc/usb_serial_jtag_struct.h"
 
 void debug_dump_page();
+void debug_print_resets();   // main.cpp
 bool usb_host_active();   // main.cpp: current reader page lines
 
 static String _line;
@@ -18,7 +19,10 @@ static int _btn = 0;
 
 int debug_console_take_button() { int n = _btn; _btn = 0; return n; }
 
+static bool _passive = false;   // викликано з довгої операції: лише shot/state/heap
+
 static void cmd(const String& c, int appState) {
+    if (_passive && c != "shot" && c != "state" && c != "heap" && c.length()) { Serial.println("BUSY"); return; }
     int x = 0, y = 0, ms = 0, n = 0;
     if (c == "shot") {
         const uint8_t* fb = display_portrait_fb();
@@ -102,6 +106,13 @@ static void cmd(const String& c, int appState) {
         Serial.printf("STRIP len=%u at=%d crc=%08x n=%u\n", (unsigned)t.length(), at,
                       (unsigned)esp_rom_crc32_le(0, (const uint8_t*)t.c_str(), t.length()), (unsigned)part.length());
         Serial.print(part); Serial.print("\nEND\n");
+    } else if (c == "resets") {
+        debug_print_resets();
+        Serial.println("END");
+    } else if (c == "heap") {
+        Serial.printf("HEAP free=%u min=%u largest=%u psram=%u\n", (unsigned)ESP.getFreeHeap(),
+                      (unsigned)ESP.getMinFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                      (unsigned)ESP.getFreePsram());
     } else if (c.startsWith("rm ")) {            // rm <path> — видалити файл на SD
         Serial.printf("RM %s\n", SD.remove(c.substring(3)) ? "OK" : "ERR");
     } else if (c.startsWith("ls ")) {
@@ -114,6 +125,12 @@ static void cmd(const String& c, int appState) {
     } else if (c.length()) {
         Serial.println("ERR ?");
     }
+}
+
+void debug_console_poll_passive(int appState) {
+    _passive = true;
+    debug_console_poll(appState);
+    _passive = false;
 }
 
 void debug_console_poll(int appState) {

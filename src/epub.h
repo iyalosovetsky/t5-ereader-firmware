@@ -29,6 +29,9 @@ private:
     bool parseCentralDirectory();
 };
 
+// Прогрес розбору HTML розділу (0–100), для екрана «Відкриваю»
+void epub_set_strip_progress(void (*fn)(int pct));
+
 // EPUB parser
 struct SpineItem {
     String id;
