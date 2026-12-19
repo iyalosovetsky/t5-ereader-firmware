@@ -1,4 +1,5 @@
 #include "display.h"
+#include "debug_console.h"
 #include "config.h"
 #include "epd_driver.h"
 #include <driver/gpio.h>
@@ -278,6 +279,7 @@ void display_clear() {
     epd_poweron();
     epd_clear();
     epd_poweroff_all();
+    wd_beat("disp:done");
 
     _partialCount = 0;
 }
@@ -434,6 +436,7 @@ static uint8_t* extractLandscapeArea(Rect_t area) {
 
 // Full refresh: clear display then draw
 void display_update() {
+    wd_beat("disp:update");
     if (!_pfb || !_lfb) return;
 
     unsigned long t0 = millis();
@@ -445,7 +448,8 @@ void display_update() {
     epd_poweron();
     epd_clear_area_cycles(epd_full_screen(), 6, 50);
     epd_draw_grayscale_image(epd_full_screen(), _lfb);
-    epd_poweroff_all();  // zero all control bits — fully silences TPS65185 oscillator
+    epd_poweroff_all();
+    wd_beat("disp:done");  // zero all control bits — fully silences TPS65185 oscillator
 
     _partialCount = 0;
 }
@@ -453,6 +457,7 @@ void display_update() {
 // Sleep refresh: preserve the panel's normal post-refresh hold state so the
 // sleep image remains latched correctly while the MCU enters deep sleep.
 void display_update_sleep() {
+    wd_beat("disp:sleep");
     if (!_pfb || !_lfb) return;
 
     unsigned long t0 = millis();
@@ -463,13 +468,15 @@ void display_update_sleep() {
     epd_poweron();
     epd_clear_area_cycles(epd_full_screen(), 6, 50);
     epd_draw_grayscale_image(epd_full_screen(), _lfb);
-    epd_poweroff_all();  // zero all control bits for clean power state
+    epd_poweroff_all();
+    wd_beat("disp:done");  // zero all control bits for clean power state
 
     _partialCount = 0;
 }
 
 // Medium refresh: 2 EPD clear cycles.
 void display_update_medium() {
+    wd_beat("disp:medium");
     if (!_pfb || !_lfb) return;
 
     unsigned long t0 = millis();
@@ -481,13 +488,15 @@ void display_update_medium() {
     epd_poweron();
     epd_clear_area_cycles(epd_full_screen(), 2, 50);
     epd_draw_grayscale_image(epd_full_screen(), _lfb);
-    epd_poweroff_all();  // zero all control bits — fully silences TPS65185 oscillator
+    epd_poweroff_all();
+    wd_beat("disp:done");  // zero all control bits — fully silences TPS65185 oscillator
 
     _partialCount = 0;
 }
 
 // Fast refresh: light 1-cycle clear. Used for page turns.
 void display_update_fast() {
+    wd_beat("disp:fast");
     if (!_pfb || !_lfb) return;
 
     unsigned long t0 = millis();
@@ -499,7 +508,8 @@ void display_update_fast() {
     epd_poweron();
     epd_clear_area_cycles(epd_full_screen(), 1, 40);
     epd_draw_grayscale_image(epd_full_screen(), _lfb);
-    epd_poweroff_all();  // zero all control bits — fully silences TPS65185 oscillator
+    epd_poweroff_all();
+    wd_beat("disp:done");  // zero all control bits — fully silences TPS65185 oscillator
 
     _partialCount = 0;
 }
@@ -558,6 +568,7 @@ static uint8_t* rotatePortraitRegion(int px, int py, int pw, int ph, Rect_t& out
 }
 
 void display_update_reader_body(int x, int y, int w, int h, bool strongCleanup) {
+    wd_beat("disp:reader_body");
     if (!_pfb) return;
 
     unsigned long t0 = millis();
@@ -577,6 +588,7 @@ void display_update_reader_body(int x, int y, int w, int h, bool strongCleanup) 
     epd_clear_area_cycles(area, strongCleanup ? 2 : 1, strongCleanup ? 40 : 30);
     epd_draw_grayscale_image(area, region);
     epd_poweroff_all();
+    wd_beat("disp:done");
 
     free(region);
     _partialCount = 0;
@@ -584,6 +596,7 @@ void display_update_reader_body(int x, int y, int w, int h, bool strongCleanup) 
 
 // Дописати область без очищення (без спалаху): для того, що лише темнішає — заповнення смужки поступу.
 void display_update_area_add(int x, int y, int w, int h) {
+    wd_beat("disp:area_add");
     if (!_pfb) return;
     Rect_t area;
     uint8_t* region = rotatePortraitRegion(x, y, w, h, area);
@@ -591,11 +604,13 @@ void display_update_area_add(int x, int y, int w, int h) {
     epd_poweron();
     epd_draw_grayscale_image(area, region);
     epd_poweroff_all();
+    wd_beat("disp:done");
     free(region);
 }
 
 // Partial update: draw without clearing (no white flash)
 void display_update_partial() {
+    wd_beat("disp:partial");
     if (!_pfb || !_lfb) return;
 
     rotatePortraitToLandscape();
@@ -604,12 +619,14 @@ void display_update_partial() {
     epd_poweron();
     epd_draw_grayscale_image(epd_full_screen(), _lfb);
     epd_poweroff_all();
+    wd_beat("disp:done");
 
     _partialCount++;
 }
 
 // Smart update: use partial unless full refresh is needed
 void display_update_mode(bool fullRefresh) {
+    wd_beat("disp:mode");
     if (fullRefresh || _partialCount >= PARTIAL_REFRESH_INTERVAL) {
         display_update();
     } else {
@@ -665,5 +682,6 @@ void display_set_font(int sizeLevel, bool serif) {
 }
 
 void display_power_off() {
-    epd_poweroff_all();  // zero all control bits for full TPS65185 standby
+    epd_poweroff_all();
+    wd_beat("disp:done");  // zero all control bits for full TPS65185 standby
 }

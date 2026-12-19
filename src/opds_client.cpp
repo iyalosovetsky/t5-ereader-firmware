@@ -60,7 +60,9 @@ std::vector<OpdsEntry> OpdsClient::fetchCatalog(const String& url,
         http.setAuthorization(username.c_str(), password.c_str());
     }
 
+    wd_beat("opds:http-get");
     int httpCode = http.GET();
+    wd_beat("opds:http-get-done");
     if (httpCode != 200) {
         _lastError = "HTTP " + String(httpCode);
         http.end();
@@ -227,7 +229,9 @@ bool OpdsClient::downloadEpub(const String& url,
         http.setAuthorization(username.c_str(), password.c_str());
     }
 
+    wd_beat("opds:http-get");
     int httpCode = http.GET();
+    wd_beat("opds:http-get-done");
     if (httpCode != 200) {
         _lastError = "HTTP " + String(httpCode);
         http.end();

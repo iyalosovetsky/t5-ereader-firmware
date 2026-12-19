@@ -1,3 +1,4 @@
+#include "debug_console.h"
 #include "reader.h"
 #include "display.h"
 #include "config.h"
@@ -59,6 +60,7 @@ bool BookReader::openBook(const char* filepath) {
     if (_parser.needsSplit()) {
         unsigned long t0 = millis();
         progress("Готую книжку (один раз)", -1);
+        wd_beat("open:split");
         bool ok = _parser.prepareSplit();
         Serial.printf("TIMING split: %s, %lums, розділів %d\n", ok ? "ok" : "ПОМИЛКА", millis() - t0, _parser.getChapterCount());
     }
@@ -73,7 +75,9 @@ bool BookReader::openBook(const char* filepath) {
     loadChapter(_currentChapter);
     debug_trace_mark("reader:openBook:after_loadChapter", String(_currentChapter));
     _userMoved = false;
+    wd_beat("open:sync");
     syncPull();
+    wd_beat("open:sync-done");
 
     // Update last-read order (monotonic counter in NVS)
     _prefs.begin("ereader", false);
@@ -1021,6 +1025,7 @@ bool BookReader::jumpToQuote(int spine, const String& quote) {
         yield();
     }
     f.close();
+    wd_beat("jump:search");
     int k = all.indexOf(q);
     if (k < 0) k = all.indexOf(utf8Cut(q, 40));          // кінець цитати міг розійтись (лапки, переноси)
     if (k < 0) {

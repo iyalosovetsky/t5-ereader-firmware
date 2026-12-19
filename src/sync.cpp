@@ -1,3 +1,4 @@
+#include "debug_console.h"
 #include "sync.h"
 #include "home_server.h"
 #include "settings.h"
@@ -23,9 +24,11 @@ bool sync_wifi_on(unsigned long timeoutMs) {
     if (_failedAt && millis() - _failedAt < RETRY_MS) return false;   // поза домом не гальмуємо кожне відкриття
     const Settings& s = settings_get();
     if (s.wifiSSID.length() == 0) return false;
+    wd_beat("sync:wifi-begin");
     WiFi.mode(WIFI_STA);
     WiFi.begin(s.wifiSSID.c_str(), s.wifiPass.c_str());
     _weStarted = true;
+    wd_beat("sync:wifi-wait");
     unsigned long t0 = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - t0 < timeoutMs) delay(100);
     if (WiFi.status() != WL_CONNECTED) {
@@ -41,8 +44,10 @@ bool sync_wifi_on(unsigned long timeoutMs) {
 
 void sync_wifi_off() {
     if (!_weStarted) return;              // Wi-Fi увімкнув хтось інший (каталог, завантаження) — не чіпаємо
+    wd_beat("sync:wifi-off");
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
+    wd_beat("sync:wifi-off-done");
     _weStarted = false;
 }
 
@@ -53,7 +58,9 @@ RemotePos sync_pull(int bookId) {
     http.setTimeout(5000);
     String url = String(HOME_SERVER) + "/t5/pos/" + bookId;
     if (!http.begin(url)) return r;
+    wd_beat("sync:http-get");
     int code = http.GET();
+    wd_beat("sync:http-get-done");
     if (code == 200) {
         DynamicJsonDocument doc(2048);
         if (!deserializeJson(doc, http.getString())) {
@@ -82,7 +89,9 @@ double sync_push(int bookId, const String& quote, float frac) {
     doc["frac"] = frac;
     String body;
     serializeJson(doc, body);
+    wd_beat("sync:http-put");
     int code = http.PUT(body);
+    wd_beat("sync:http-put-done");
     double t = 0;
     if (code == 200) {
         DynamicJsonDocument resp(512);

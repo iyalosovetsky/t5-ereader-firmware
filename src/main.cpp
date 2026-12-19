@@ -1301,7 +1301,13 @@ void loop() {
         needsRedraw = true;
     }
 
-    wd_beat("draw");
+    {   // крок «малювання» з назвою екрана — щоб зависання показувало, що саме малювали
+        static const char* drawStage[] = {"draw:boot", "draw:library", "draw:reader", "draw:wifi", "draw:menu",
+                                          "draw:goto", "draw:toc", "draw:bookmarks", "draw:settings", "draw:ota",
+                                          "draw:opds", "draw:opds-dl"};
+        int st = (int)appState;
+        wd_beat(st >= 0 && st < 12 ? drawStage[st] : "draw");
+    }
     // Redraw if needed
     if (needsRedraw) {
         switch (appState) {

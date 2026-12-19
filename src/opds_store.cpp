@@ -154,8 +154,10 @@ static void fetchCurrentCatalog() {
     // Connect WiFi if needed
     if (WiFi.status() != WL_CONNECTED) {
         const Settings& s = settings_get();
+        wd_beat("opds:wifi-begin");
         WiFi.mode(WIFI_STA);
         WiFi.begin(s.wifiSSID.c_str(), s.wifiPass.c_str());
+        wd_beat("opds:wifi-wait");
         unsigned long start = millis();
         while (WiFi.status() != WL_CONNECTED && millis() - start < 15000) {
             delay(250);
@@ -167,7 +169,9 @@ static void fetchCurrentCatalog() {
         }
     }
 
+    wd_beat("opds:fetch");
     _state.entries = _client.fetchCatalog(url, server.username, server.password);
+    wd_beat("opds:fetch-done");
     Serial.printf("OPDS: %d записів, помилка «%s»\n", (int)_state.entries.size(), _client.getLastError().c_str());
 
     if (_state.entries.empty()) {

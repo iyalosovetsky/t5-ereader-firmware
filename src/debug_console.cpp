@@ -18,6 +18,8 @@ void debug_jump(int spine, const String& quote);   // main.cpp
 void debug_print_resets();   // main.cpp
 bool usb_host_active();   // main.cpp: current reader page lines
 
+extern "C" volatile uint32_t epd_i2s_timeouts, epd_rmt_timeouts, epd_task_fails, epd_frame_timeouts;
+
 static String _line;
 static int _btn = 0;
 static int _boot = 0;
@@ -133,6 +135,10 @@ static void cmd(const String& c, int appState) {
     } else if (c == "resets") {
         debug_print_resets();
         Serial.println("END");
+    } else if (c == "epd") {                    // тайм-аути очікувань драйвера e-paper (lib/LilyGo-EPD47)
+        Serial.printf("EPD i2s_timeouts=%u rmt_timeouts=%u task_fails=%u frame_timeouts=%u largest=%u\n",
+                      (unsigned)epd_i2s_timeouts, (unsigned)epd_rmt_timeouts, (unsigned)epd_task_fails,
+                      (unsigned)epd_frame_timeouts, (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     } else if (c == "heap") {
         Serial.printf("HEAP free=%u min=%u largest=%u psram=%u\n", (unsigned)ESP.getFreeHeap(),
                       (unsigned)ESP.getMinFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
