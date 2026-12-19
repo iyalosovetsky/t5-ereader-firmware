@@ -405,6 +405,33 @@ void opds_store_draw() {
     }
 }
 
+// ─── Кнопки IO21/BOOT: гортання списку ─────────────────────────────
+
+bool opds_store_turn(int delta) {
+    if (_state.downloading || _state.entries.empty()) return false;
+    int contentY = STORE_HEADER_H + SERVER_TAB_H;
+    if (_showCategories && isGutenbergServer()) contentY += CATEGORY_ROW_H;
+    int perPage = max(1, (H - contentY - STORE_FOOTER_H - 6) / ENTRY_CARD_H);   // як у drawStore
+    if (delta > 0) {
+        if (_state.scrollOffset + perPage < (int)_state.entries.size()) {
+            _state.scrollOffset += perPage;
+            return true;
+        }
+        String nextUrl = _client.getNextPageUrl();      // остання сторінка списку — наступна сторінка сервера
+        if (nextUrl.length() > 0) {
+            _state.currentUrl = nextUrl;
+            fetchCurrentCatalog();
+            return true;
+        }
+        return false;
+    }
+    if (_state.scrollOffset > 0) {
+        _state.scrollOffset = max(0, _state.scrollOffset - perPage);
+        return true;
+    }
+    return false;
+}
+
 // ─── Touch handling ─────────────────────────────────────────────────
 
 void opds_store_handle_touch(int x, int y) {

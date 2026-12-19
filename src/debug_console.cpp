@@ -22,6 +22,7 @@ void debug_open(const String& path);   // main.cpp
 void debug_sd_drop(int holdSec, int fakeStatus);   // main.cpp
 void debug_jump(int spine, const String& quote);   // main.cpp
 void debug_print_resets();   // main.cpp
+void debug_deep_sleep(int sec);   // main.cpp
 bool usb_host_active();   // main.cpp: current reader page lines
 
 extern "C" volatile uint32_t epd_i2s_timeouts, epd_rmt_timeouts, epd_task_fails, epd_frame_timeouts;
@@ -53,6 +54,9 @@ static void cmd(const String& c, int appState) {
         _boot = c.length() > 5 ? c.substring(5).toInt() : 1; Serial.println("OK");
     } else if (c.startsWith("btn")) {
         _btn = c.length() > 4 ? c.substring(4).toInt() : 1; Serial.println("OK");
+    } else if (c.startsWith("dsleep")) {         // dsleep N — глибокий сон, як від кнопки, з пробудженням за N с
+        Serial.println("OK"); Serial.flush();
+        debug_deep_sleep(c.length() > 7 ? c.substring(7).toInt() : 20);
     } else if (c == "page") {
         debug_dump_page();
         Serial.println("END");

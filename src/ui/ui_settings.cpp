@@ -386,3 +386,9 @@ AppState ui_settings_touch(int x, int y, BookReader& reader, void (*enterSleepCb
 
     return STATE_SETTINGS;
 }
+
+bool ui_settings_turn(int delta) {
+    int was = settingsPage;
+    settingsPage = delta > 0 ? 1 : 0;
+    return settingsPage != was;
+}

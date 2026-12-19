@@ -64,3 +64,7 @@ void ui_reader_bookmarks_draw(BookReader& reader, int& bmScroll);
 // Returns STATE_READER on selection or back, current state otherwise.
 AppState ui_reader_bookmarks_touch(int x, int y, BookReader& reader,
                                    int& bmScroll, ReaderRefreshState& refresh);
+
+// Кнопки IO21/BOOT: сторінка списку змісту / закладок вперед (delta>0) чи назад. true — щось змінилось.
+bool ui_reader_toc_turn(BookReader& reader, int& tocScroll, int delta);
+bool ui_reader_bookmarks_turn(BookReader& reader, int& bmScroll, int delta);

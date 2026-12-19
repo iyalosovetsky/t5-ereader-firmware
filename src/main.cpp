@@ -107,6 +107,7 @@ static void showWakeFeedback() {
 }
 
 static void enterDeepSleep(bool triggeredByButton = false);
+static uint32_t _dsleepTimerSec = 0;      // консоль dsleep N: прокинутись таймером за N с (перевірка пробудження)
 
 // ═══════════════════════════════════════════════════════════════════
 // Drawing helpers
@@ -233,9 +234,30 @@ static volatile const char* _wdStage = "boot";
 static const unsigned long WD_HANG_MS = 90000;
 void wd_beat(const char* stage) { _wdBeat = millis(); _wdStage = stage; }
 
+// Цикл стоїть ≥10 с — мітка «stall» у NVS (крок, секунди, екран); ожив — мітку стерто. Пишеться лише під час
+// зупинки, тож флеш не зношується. Хто не чекає 90 с і тисне RST, після старту однаково бачить, де зависло.
+static const unsigned long WD_STALL_MS = 10000;
 static void watchdogTask(void*) {
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(5000));
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        static bool stallSaved = false;
+        static unsigned long stallSavedSec = 0;
+        unsigned long stuck = _wdBeat ? millis() - _wdBeat : 0;
+        if (stuck >= WD_STALL_MS && (!stallSaved || stuck / 1000 >= stallSavedSec + 5)) {
+            Preferences d;                       // на початку зупинки й далі раз на 5 с — скільки вже стоїть
+            d.begin("diag", false);
+            d.putString("stall", String((const char*)_wdStage) + " " + String(stuck / 1000) + " с, екран " +
+                                 String((int)appState));
+            d.end();
+            stallSaved = true;
+            stallSavedSec = stuck / 1000;
+        } else if (stallSaved && stuck < WD_STALL_MS) {
+            Preferences d;
+            d.begin("diag", false);
+            d.remove("stall");
+            d.end();
+            stallSaved = false;
+        }
         if (_wdBeat && millis() - _wdBeat > WD_HANG_MS) {
             Preferences d;
             d.begin("diag", false);
@@ -278,6 +300,20 @@ static void recordResetReason() {
     Serial.printf("RESET #%u: %s (%d)\n", (unsigned)n, resetName(r), r);
     if (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT || r == ESP_RST_BROWNOUT)
         _bootWarning = String("Минулого разу — збій (") + resetName(r) + ")";
+    // Перезапуск (RST, живлення), коли цикл уже стояв ≥10 с — зависання, яке не дочекалось сторожа
+    d.begin("diag", false);
+    String stall = d.getString("stall", "");
+    if (stall.length()) {
+        d.remove("stall");
+        if (!d.getString("hang", "").length() && r != ESP_RST_DEEPSLEEP) {
+            snprintf(key, sizeof key, "r%u", (unsigned)(n % 5));
+            d.putString(key, String(n) + " " + resetName(r) + " після зависання " + stall);
+            int comma = stall.indexOf(',');
+            _bootWarning = "Минулого разу — зависання (" + (comma > 0 ? stall.substring(0, comma) : stall) + ")";
+            Serial.printf("RESET #%u: перед перезапуском цикл стояв: %s\n", (unsigned)n, stall.c_str());
+        }
+    }
+    d.end();
     d.begin("diag", false);
     String hang = d.getString("hang", "");
     if (hang.length()) {                       // програмний сторожовий таймер перезапустив після зависання
@@ -741,6 +777,7 @@ static void enterDeepSleep(bool triggeredByButton) {
     // ESP_EXT1_WAKEUP_ALL_LOW: wake when ALL configured pins are LOW
     // Since we only have one pin, this effectively means "wake when this pin is LOW"
     esp_sleep_enable_ext1_wakeup(1ULL << BUTTON_PIN, ESP_EXT1_WAKEUP_ALL_LOW);
+    if (_dsleepTimerSec) esp_sleep_enable_timer_wakeup((uint64_t)_dsleepTimerSec * 1000000ULL);
 
     if (Serial) {
         Serial.println("Sleep: entering deep sleep now");
@@ -1018,6 +1055,14 @@ static void buttonPageForward() {
     lastActivity = millis();
     if (appState == STATE_HELP) {
         if (ui_help_turn(1)) needsRedraw = true;
+    } else if (appState == STATE_TOC) {
+        if (ui_reader_toc_turn(reader, tocScroll, 1)) needsRedraw = true;
+    } else if (appState == STATE_BOOKMARKS) {
+        if (ui_reader_bookmarks_turn(reader, bmScroll, 1)) needsRedraw = true;
+    } else if (appState == STATE_SETTINGS) {
+        if (ui_settings_turn(1)) needsRedraw = true;
+    } else if (appState == STATE_OPDS_BROWSE) {
+        if (opds_store_turn(1)) needsRedraw = true;
     } else if (appState == STATE_READER) {
         if (reader.nextPage()) {
             readerRefresh.fastRefresh = !reader.didChapterChange();
@@ -1048,6 +1093,14 @@ static void buttonPageBackward() {
     lastActivity = millis();
     if (appState == STATE_HELP) {
         if (ui_help_turn(-1)) needsRedraw = true;
+    } else if (appState == STATE_TOC) {
+        if (ui_reader_toc_turn(reader, tocScroll, -1)) needsRedraw = true;
+    } else if (appState == STATE_BOOKMARKS) {
+        if (ui_reader_bookmarks_turn(reader, bmScroll, -1)) needsRedraw = true;
+    } else if (appState == STATE_SETTINGS) {
+        if (ui_settings_turn(-1)) needsRedraw = true;
+    } else if (appState == STATE_OPDS_BROWSE) {
+        if (opds_store_turn(-1)) needsRedraw = true;
     } else if (appState == STATE_READER) {
         if (reader.prevPage()) {
             readerRefresh.fastRefresh = !reader.didChapterChange();
@@ -1091,6 +1144,11 @@ void debug_sd_drop(int holdSec, int fakeStatus) {
     updateFilteredIndices();
     appState = STATE_LIBRARY;
     needsRedraw = true;
+}
+
+void debug_deep_sleep(int sec) {
+    _dsleepTimerSec = sec > 0 ? sec : 0;
+    enterDeepSleep(false);
 }
 
 void debug_open(const String& path) {

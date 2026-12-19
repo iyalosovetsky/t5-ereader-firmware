@@ -15,3 +15,6 @@ void ui_settings_draw(bool& settingsFromLibrary);
 // or STATE_SETTINGS if staying).
 // enterSleepCb: callback to trigger deep sleep from settings "Sleep Now" row.
 AppState ui_settings_touch(int x, int y, BookReader& reader, void (*enterSleepCb)());
+
+// Кнопки IO21/BOOT: вкладка «Читання» ↔ «Пристрій». true — вкладку змінено.
+bool ui_settings_turn(int delta);

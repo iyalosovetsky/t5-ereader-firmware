@@ -782,3 +782,21 @@ AppState ui_reader_bookmarks_touch(int x, int y, BookReader& reader,
 
     return STATE_BOOKMARKS;
 }
+
+// ─── Гортання списків кнопками (ті самі кроки, що й «‹ ›» на екрані) ──────────
+static bool listTurn(int total, int& scroll, int delta) {
+    int maxVisible = (H - (HEADER_HEIGHT + MARGIN_Y) - FOOTER_HEIGHT - MARGIN_Y) / MENU_ITEM_H;
+    if (maxVisible <= 0 || total <= maxVisible) return false;
+    int was = scroll;
+    if (delta > 0 && scroll + maxVisible < total) scroll = min(max(0, total - maxVisible), scroll + maxVisible);
+    if (delta < 0 && scroll > 0) scroll = max(0, scroll - maxVisible);
+    return scroll != was;
+}
+
+bool ui_reader_toc_turn(BookReader& reader, int& tocScroll, int delta) {
+    return listTurn(reader.getTocCount(), tocScroll, delta);
+}
+
+bool ui_reader_bookmarks_turn(BookReader& reader, int& bmScroll, int delta) {
+    return listTurn((int)reader.getBookmarks().size(), bmScroll, delta);
+}
