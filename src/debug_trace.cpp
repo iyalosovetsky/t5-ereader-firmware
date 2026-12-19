@@ -37,7 +37,10 @@ void debug_trace_boot_report() {
     }
 }
 
+void wd_beat(const char* stage);   // main.cpp
+
 void debug_trace_mark(const char* stage, const String& detail) {
+    wd_beat(stage);                  // кожна мітка — ще й крок для сторожа (і на старті, до циклу)
     trace_write(stage, detail);
     Serial.printf("DBGTRACE mark stage=%s detail=%s\n",
                   stage ? stage : "", detail.c_str());

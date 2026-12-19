@@ -5,6 +5,9 @@
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
+#include "ui/ui_status.h"
+
+static const char* DATE_HDR[] = {"Date"};   // годинник плати — з часу сервера
 
 static bool _weStarted = false;
 static unsigned long _failedAt = 0;              // останній невдалий вхід у Wi-Fi
@@ -58,9 +61,11 @@ RemotePos sync_pull(int bookId) {
     http.setTimeout(5000);
     String url = String(HOME_SERVER) + "/t5/pos/" + bookId;
     if (!http.begin(url)) return r;
+    http.collectHeaders(DATE_HDR, 1);
     wd_beat("sync:http-get");
     int code = http.GET();
     wd_beat("sync:http-get-done");
+    if (code > 0) clock_set_from_http_date(http.header("Date"));
     if (code == 200) {
         DynamicJsonDocument doc(2048);
         if (!deserializeJson(doc, http.getString())) {
@@ -91,9 +96,11 @@ double sync_push(int bookId, const String& quote, float frac) {
     doc["frac"] = frac;
     String body;
     serializeJson(doc, body);
+    http.collectHeaders(DATE_HDR, 1);
     wd_beat("sync:http-put");
     int code = http.PUT(body);
     wd_beat("sync:http-put-done");
+    if (code > 0) clock_set_from_http_date(http.header("Date"));
     double t = 0;
     if (code == 200) {
         DynamicJsonDocument resp(512);
@@ -205,7 +212,9 @@ static void indexTask(void*) {
         HTTPClient http;
         http.setTimeout(8000);
         if (http.begin(String(HOME_SERVER) + "/t5/index")) {
+            http.collectHeaders(DATE_HDR, 1);
             code = http.GET();
+            if (code > 0) clock_set_from_http_date(http.header("Date"));
             int total = http.getSize();
             WiFiClient* st = code == 200 ? http.getStreamPtr() : nullptr;
             size_t cap = total > 0 ? (size_t)total + 1 : 128 * 1024;

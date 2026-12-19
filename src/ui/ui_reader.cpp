@@ -1,4 +1,5 @@
 #include "ui_reader.h"
+#include "ui_status.h"
 #include "../display.h"
 #include "../settings.h"
 #include "../battery.h"
@@ -56,6 +57,9 @@ static void adjustGotoValue(BookReader& reader, int delta) {
 }
 
 // ─── Shared helpers (declared in main.cpp, linked) ──────────────────
+static int s_headerRight = PORTRAIT_W - 30;   // правий край годинника в заголовку (за полями шрифту)
+int ui_reader_header_right() { return s_headerRight; }
+
 extern void drawHeader(const char* title, bool showBattery);
 extern void drawBottomBar(const char* label);
 
@@ -94,7 +98,7 @@ void ui_reader_draw(BookReader& reader, ReaderRefreshState& refresh) {
         }
 
         int maxTitleW = W - marginX * 2;
-        if (s.showBattery) maxTitleW -= 80;  // reserve space for battery
+        maxTitleW -= ui_status_width(2) + 16;  // годинник і батарея праворуч
         if (headerStr.length() > 0) maxTitleW -= display_text_width(headerStr.c_str());
 
         while (title.length() > 3 &&
@@ -105,12 +109,8 @@ void ui_reader_draw(BookReader& reader, ReaderRefreshState& refresh) {
 
         display_draw_text(marginX, headerBaseline, headerStr.c_str(), 10);
 
-        if (s.showBattery) {
-            char battStr[8];
-            snprintf(battStr, sizeof(battStr), "%d%%", battery_percent());
-            int bw = display_text_width(battStr);
-            display_draw_text(W - marginX - bw, headerBaseline, battStr, 10);
-        }
+        ui_status_draw(W - marginX, headerBaseline, false, 2);
+        s_headerRight = W - marginX;
 
         display_draw_hline(marginX, HEADER_HEIGHT - 4, W - marginX * 2, 13);
     }
@@ -192,19 +192,19 @@ void ui_reader_draw(BookReader& reader, ReaderRefreshState& refresh) {
         snprintf(chInfo, sizeof(chInfo), "Розд. %d/%d",
                  reader.getCurrentChapter() + 1, reader.getTotalChapters());
         display_draw_text(marginX, footY, chInfo, 8);
-
-        int pct = 0;
-        if (reader.getTotalChapters() > 0)
-            pct = (reader.getCurrentChapter() * 100) / reader.getTotalChapters();
-        char pctStr[8];
-        snprintf(pctStr, sizeof(pctStr), "%d%%", pct);
-        int pctW = display_text_width(pctStr);
-        display_draw_text((W - pctW) / 2, footY, pctStr, 6);
+        int leftEnd = marginX + display_text_width(chInfo);
 
         char pgInfo[32];
         snprintf(pgInfo, sizeof(pgInfo), "%d / %d", curPage + 1, totalPages);
         int pw = display_text_width(pgInfo);
         display_draw_text(W - marginX - pw, footY, pgInfo, 8);
+
+        // відсоток книжки — посередині між написами; великий шрифт і «Розд. 14/26» — не влазить, то без нього
+        char pctStr[8];
+        snprintf(pctStr, sizeof(pctStr), "%d%%", reader.getApproxBookPercent());
+        int pctW = display_text_width(pctStr);
+        int gap = (W - marginX - pw) - leftEnd;
+        if (gap >= pctW + 24) display_draw_text(leftEnd + (gap - pctW) / 2, footY, pctStr, 6);
     }
     debug_trace_mark("ui_reader_draw:after_footer");
 

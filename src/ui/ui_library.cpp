@@ -1,4 +1,5 @@
 #include "ui_library.h"
+#include "ui_status.h"
 #include "../display.h"
 #include "../settings.h"
 #include "../battery.h"
@@ -109,12 +110,7 @@ static void drawHeader(const char* title, bool showBattery = true) {
         display_draw_text(sortX, HEADER_HEIGHT - 18, sortStr, 12);
     }
 
-    if (showBattery && settings_get().showBattery) {
-        char battStr[16];
-        snprintf(battStr, sizeof(battStr), "%d%%", battery_percent());
-        int bw = display_text_width(battStr);
-        display_draw_text(W - MARGIN_X - bw, HEADER_HEIGHT - 18, battStr, 15);
-    }
+    if (showBattery) ui_status_draw(W - MARGIN_X, HEADER_HEIGHT - 18, true);
 
     display_draw_hline(0, HEADER_HEIGHT, W, 0);
 }

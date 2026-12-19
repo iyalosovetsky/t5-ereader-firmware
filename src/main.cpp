@@ -25,6 +25,7 @@
 #include "ui/ui_help.h"
 #include "ui/ui_sdformat.h"
 #include "ui/ui_search.h"
+#include "ui/ui_status.h"
 #include "calibre_index.h"
 #include <WiFi.h>
 #include <Preferences.h>
@@ -91,14 +92,13 @@ static const int FONT_H = 50;  // UI font height (medium FiraSans advance_y)
 static const int BOOK_ITEM_H = FONT_H * 2 + 12;  // title + info + padding
 
 
-static void showWakeFeedback() {
+static void showWakeFeedback(const char* line1 = "Прокидаюсь…") {
     const int bannerH = 110;
     const int y = H - bannerH;
 
     display_draw_filled_rect(0, y, W, bannerH, 15);
     display_draw_hline(0, y, W, 10);
 
-    const char* line1 = "Прокидаюсь…";
     int w1 = display_text_width(line1);
     display_draw_text((W - w1) / 2, y + 42, line1, 2);
 
@@ -131,12 +131,7 @@ void drawHeader(const char* title, bool showBattery = true) {
     display_draw_filled_rect(0, 0, W, HEADER_HEIGHT, 2);
     display_draw_text(MARGIN_X, HEADER_HEIGHT - 18, title, 15);
 
-    if (showBattery && settings_get().showBattery) {
-        char battStr[16];
-        snprintf(battStr, sizeof(battStr), "%d%%", battery_percent());
-        int bw = display_text_width(battStr);
-        display_draw_text(W - MARGIN_X - bw, HEADER_HEIGHT - 18, battStr, 15);
-    }
+    if (showBattery) ui_status_draw(W - MARGIN_X, HEADER_HEIGHT - 18, true);
 
     display_draw_hline(0, HEADER_HEIGHT, W, 0);
 }
@@ -234,9 +229,16 @@ static void updateFilteredIndices() {
 // Сторожовий таймер Arduino за циклом не стежить: зависла плата просто стоїть (2026-12-19, бібліотека
 // в простої). Окрема задача: цикл не крутився WD_HANG_MS — запис «HANG <крок>» у NVS і перезапуск.
 static volatile unsigned long _wdBeat = 0;
-static volatile const char* _wdStage = "boot";
+static char _wdStageBuf[40] = "boot";       // копія: крок буває і з debug_trace_mark (не лише літерал)
+static volatile const char* _wdStage = _wdStageBuf;
 static const unsigned long WD_HANG_MS = 90000;
-void wd_beat(const char* stage) { _wdBeat = millis(); _wdStage = stage; }
+void wd_beat(const char* stage) {
+    _wdBeat = millis();
+    if (stage && strncmp(_wdStageBuf, stage, sizeof _wdStageBuf - 1) != 0) {
+        strncpy(_wdStageBuf, stage, sizeof _wdStageBuf - 1);
+        _wdStageBuf[sizeof _wdStageBuf - 1] = 0;
+    }
+}
 
 // Цикл стоїть ≥10 с — мітка «stall» у NVS (крок, секунди, екран); ожив — мітку стерто. Пишеться лише під час
 // зупинки, тож флеш не зношується. Хто не чекає 90 с і тисне RST, після старту однаково бачить, де зависло.
@@ -940,6 +942,7 @@ void setup() {
         Serial.printf("Cold boot: resume book=%d\n", (int)coldResume);
     }
     recordResetReason();
+    wd_beat("setup");                // сторож стежить і за стартом (відкриття книжки після RST теж може зависнути)
     xTaskCreatePinnedToCore(watchdogTask, "wd", 3072, nullptr, 1, nullptr, 0);
 
     // Top button is sleep / wake; middle button is for page turns.
@@ -973,6 +976,8 @@ void setup() {
 
     if (wakingFromSleep) {
         showWakeFeedback();
+    } else if (coldResume) {
+        showWakeFeedback("Запускаюсь…");     // RST, увімкнення: одразу видно, що читалка ожила й відкриває книжку
     }
 
     if (!wakingFromSleep && !coldResume) {
@@ -1585,6 +1590,12 @@ void loop() {
                 break;
             default: break;
         }
+    }
+
+    // Годинник у куті: нова хвилина — оновити лише його (застиглий час — ознака, що читалка зависла)
+    if (!needsRedraw) {
+        if (appState == STATE_READER) ui_status_tick(ui_reader_header_right(), HEADER_HEIGHT - 18, false, 15, 2);
+        else if (appState == STATE_LIBRARY) ui_status_tick(W - MARGIN_X, HEADER_HEIGHT - 18, true, 2);
     }
 
     // Перелік Calibre: оновлювати у фоні, поки людина в бібліотеці чи пошуку (не частіше ніж раз на 10 хв)

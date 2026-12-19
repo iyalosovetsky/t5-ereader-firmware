@@ -48,6 +48,7 @@ AppState ui_reader_goto_touch(int x, int y, BookReader& reader,
 // ─── Table of Contents ──────────────────────────────────────────────
 
 // Draw the TOC screen.
+int ui_reader_header_right();   // правий край годинника в заголовку читання
 void ui_reader_toc_draw(BookReader& reader, int& tocScroll);
 
 // Відкриваючи зміст: сторінка списку з пунктом, у якому зараз читаємо.
