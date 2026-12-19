@@ -33,6 +33,7 @@ void ui_library_draw(
 // Returns:
 //   STATE_READER if a book was opened, STATE_SETTINGS if settings clicked,
 //   STATE_OPDS_BROWSE if store clicked, or current state if no navigation
+const char* ui_library_filter_name(int filter);   // підпис вкладки («ВСІ», «НА КАРТЦІ»…)
 AppState ui_library_touch(
     int x, int y,
     std::vector<BookInfo>& books,

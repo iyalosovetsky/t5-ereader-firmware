@@ -155,6 +155,7 @@ static void fetchCurrentCatalog() {
     if (WiFi.status() != WL_CONNECTED) {
         const Settings& s = settings_get();
         wd_beat("opds:wifi-begin");
+        sync_wait_idle();                // фонова позиція книжки ще тримає Wi-Fi
         WiFi.mode(WIFI_STA);
         WiFi.begin(s.wifiSSID.c_str(), s.wifiPass.c_str());
         wd_beat("opds:wifi-wait");

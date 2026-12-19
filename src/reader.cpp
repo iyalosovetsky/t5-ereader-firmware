@@ -75,9 +75,7 @@ bool BookReader::openBook(const char* filepath) {
     loadChapter(_currentChapter);
     debug_trace_mark("reader:openBook:after_loadChapter", String(_currentChapter));
     _userMoved = false;
-    wd_beat("open:sync");
-    syncPull();
-    wd_beat("open:sync-done");
+    _syncPending = sync_book_id(_filepath) >= 0;   // позицію з сервера main.cpp бере у фоні (sync_pull_async)
 
     // Update last-read order (monotonic counter in NVS)
     _prefs.begin("ereader", false);
@@ -1048,6 +1046,10 @@ bool BookReader::syncPull() {
     progress("Синхронізую позицію", -1, false);
     RemotePos r = sync_pull(id);
     sync_wifi_off();
+    return applyRemotePos(r);
+}
+
+bool BookReader::applyRemotePos(const RemotePos& r) {
     if (!r.ok || r.quote.length() == 0 || r.t <= _syncT + 3) return false;   // нового немає або це наш запис
     bool moved = false;
     if (sync_squash(r.quote) != sync_squash(_syncQuote)) {

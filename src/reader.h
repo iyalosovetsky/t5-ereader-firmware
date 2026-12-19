@@ -4,6 +4,7 @@
 #include <vector>
 #include <map>
 #include "epub.h"
+#include "sync.h"
 
 struct PageRange {
     int lineStart;
@@ -91,7 +92,10 @@ public:
     // Спільна позиція з домашнім сервером (sync.cpp): цитата з верху сторінки
     String pageQuote() const;
     bool jumpToQuote(int spine, const String& quote);
-    bool syncPull();    // openBook(): новіша позиція з сервера → перейти
+    bool syncPull();    // синхронно: новіша позиція з сервера → перейти
+    bool applyRemotePos(const RemotePos& r);   // позиція, яку привезла фонова задача → перейти, якщо новіша
+    bool takeSyncPending() { bool p = _syncPending; _syncPending = false; return p; }   // щойно відкрили
+    bool userMoved() const { return _userMoved; }
     void syncPush();    // closeBook(), сон: верх сторінки → сервер
     int getApproxBookPage() const;
     int getApproxBookPageCount() const;
@@ -119,6 +123,7 @@ private:
     double _syncT = 0;          // час на сервері останньої синхронізованої позиції
     String _syncQuote;          // її цитата
     bool _userMoved = false;    // гортали після відкриття чи останньої синхронізації
+    bool _syncPending = false;  // відкрили книжку з номером Calibre — main.cpp запустить фонову синхронізацію
     String lineCacheBase(int chapter);
     bool saveLineIndex(const String& idxPath);
     bool loadLineIndex(const String& idxPath);

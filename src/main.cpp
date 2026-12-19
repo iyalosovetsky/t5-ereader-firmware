@@ -8,6 +8,7 @@
 #include "battery.h"
 #include "library.h"
 #include "reader.h"
+#include "sync.h"
 #include "cover_renderer.h"
 #include "sleep_image.h"
 #include "wifi_upload.h"
@@ -23,8 +24,11 @@
 #include "ui/ui_update.h"
 #include "ui/ui_help.h"
 #include "ui/ui_sdformat.h"
+#include "ui/ui_search.h"
+#include "calibre_index.h"
 #include <WiFi.h>
 #include <Preferences.h>
+#include <SD.h>
 #include <qrcode.h>
 #include <esp_sleep.h>
 #include <esp_task_wdt.h>
@@ -380,6 +384,7 @@ static void drawLibraryScreen() {
 // Показується лише на повільному шляху (без кешу рядків): кеш-хіт відкривається за ~0,3 с без нього.
 // E-paper повільний — смужка оновлюється частково й не частіше разу на секунду.
 static bool _progShown = false;
+static String _progTitle, _progAuthor;     // назва на екрані «Відкриваю», поки книжка ще не відкрита (завантаження)
 static unsigned long _progLast = 0;
 static String _progStage;
 static const int PROG_Y = 470, PROG_H = 170;
@@ -424,12 +429,12 @@ static void openingProgress(const char* stage, int pct, bool canStart) {
     if (!_progShown) {
         display_fill_screen(15);
         display_set_font_size(4);
-        String t = reader.getTitle();
+        String t = _progTitle.length() ? _progTitle : reader.getTitle();
         while (t.length() > 3 && display_text_width(t.c_str()) > W - 60) t = text_shorten(t);
         int tw = display_text_width(t.c_str());
         display_draw_text((W - tw) / 2, 330, t.c_str(), 0);
         display_set_font_size(2);
-        String a = reader.getAuthor();
+        String a = _progTitle.length() ? _progAuthor : reader.getAuthor();
         while (a.length() > 3 && display_text_width(a.c_str()) > W - 60) a = text_shorten(a);
         int aw = display_text_width(a.c_str());
         display_draw_text((W - aw) / 2, 390, a.c_str(), 6);
@@ -536,6 +541,39 @@ static void drawHelpScreen() {
 // Touch handlers
 // ═══════════════════════════════════════════════════════════════════
 
+// Відкрити запис спільного списку: з картки — одразу; з Calibre — докачати (екран «Завантажую»), тоді читати
+static String _openError;
+bool library_open_entry(int bi) {
+    if (bi < 0 || bi >= (int)books.size()) return false;
+    BookInfo& b = books[bi];
+    _openError = "";
+    if (b.remote) {
+        _progTitle = b.title;
+        _progAuthor = b.author;
+        openingProgress("Завантажую з Calibre", 0, true);
+        String path, err;
+        bool ok = calibre_download(b, path, err, [](int pct) { openingProgress("Завантажую з Calibre", pct, true); });
+        if (!ok) {
+            _progTitle = "";
+            _progShown = false;
+            _openError = "Не завантажилось: " + err;
+            Serial.printf("CALIBRE: %d не завантажилась: %s\n", b.remoteId, err.c_str());
+            firstLibraryDraw = true;          // екран «Завантажую» — стерти повним оновленням
+            return false;
+        }
+        b.remote = false;
+        b.filepath = path;
+        File f = SD.open(path, FILE_READ);
+        if (f) { b.fileSize = f.size(); f.close(); }
+        cover_cache_clear();
+    }
+    Serial.printf("Opening book: %s\n", b.filepath.c_str());
+    bool ok = reader.openBook(b.filepath.c_str());
+    _progTitle = "";
+    if (!ok) _openError = "Книжка не відкрилась";
+    return ok;
+}
+
 static void handleLibraryTouch(int x, int y) {
     int filter = (int)libraryFilter;
     AppState newState = ui_library_touch(x, y, books, libraryScroll, filter, filteredIndices);
@@ -577,6 +615,34 @@ static void handleLibraryTouch(int x, int y) {
         return;
     }
 
+    if (newState == STATE_SEARCH) {
+        ui_search_open(books, filteredIndices, settings_get().librarySortOrder == 1,
+                       ui_library_filter_name((int)libraryFilter));
+        appState = STATE_SEARCH;
+        needsRedraw = true;
+        return;
+    }
+
+    if (_openError.length()) { _bootWarning = _openError; _openError = ""; }
+    needsRedraw = true;
+}
+
+static void handleSearchTouch(int x, int y) {
+    int open = -1;
+    AppState st = ui_search_touch(x, y, &open);
+    if (open >= 0) {
+        if (library_open_entry(open)) {
+            readerRefresh.fastRefresh = true;
+            readerRefresh.pageTurnsSinceFull = settings_get().refreshEveryPages - 1;
+            appState = STATE_READER;
+            needsRedraw = true;
+            return;
+        }
+        ui_search_set_message(_openError);
+        _openError = "";
+        ui_search_rebuild(filteredIndices);
+    }
+    if (st == STATE_LIBRARY) { appState = STATE_LIBRARY; firstLibraryDraw = false; }
     needsRedraw = true;
 }
 
@@ -682,6 +748,7 @@ static void handleWifiTouch(int x, int y) {
 
 static void enterDeepSleep(bool triggeredByButton) {
     if (Serial) Serial.println("Entering deep sleep...");
+    sync_wait_idle();               // фонова синхронізація позиції ще тримає Wi-Fi
 
     // Save progress whenever a book is open, regardless of which sub-state
     // (reader, menu, TOC, bookmarks, settings) we're currently in.
@@ -711,7 +778,8 @@ static void enterDeepSleep(bool triggeredByButton) {
         }
         // Transient states resume to library
         if (appState == STATE_WIFI || appState == STATE_OTA_CHECK || appState == STATE_SETTINGS ||
-            appState == STATE_OPDS_BROWSE || appState == STATE_OPDS_DOWNLOAD || appState == STATE_SD_FORMAT) {
+            appState == STATE_OPDS_BROWSE || appState == STATE_OPDS_DOWNLOAD || appState == STATE_SD_FORMAT ||
+            appState == STATE_SEARCH) {
             resumeState = (int)STATE_LIBRARY;
         }
         prefs.putInt("sleepState", resumeState);
@@ -852,7 +920,7 @@ void setup() {
     // with the port closed and logging on, loop() crawls. Drop output instead; the console raises it for transfers.
     Serial.setTxTimeoutMs(0);
     reader_set_progress(openingProgress);
-    delay(500);
+    delay(100);                      // було 500: кожна мілісекунда до сторінки книжки на старті на виду
     Serial.println("\n=== T5 E-Reader Firmware (Portrait) ===");
     debug_trace_boot_report();
     debug_trace_mark("setup:start");
@@ -861,6 +929,16 @@ void setup() {
     bool wakingFromSleep = (wakeReason == ESP_SLEEP_WAKEUP_EXT1 ||
                             wakeReason == ESP_SLEEP_WAKEUP_TIMER);
     Serial.printf("Wakeup cause: %d (fromSleep=%d)\n", (int)wakeReason, wakingFromSleep);
+    // Холодний старт (RST, увімкнення) з відкритою книжкою — так само одразу в книжку, без гнома
+    bool coldResume = false;
+    if (!wakingFromSleep) {
+        Preferences rp;
+        rp.begin("ereader", true);
+        coldResume = rp.getInt("sleepState", (int)STATE_LIBRARY) == (int)STATE_READER &&
+                     rp.getString("sleepBook", "").length() > 0;
+        rp.end();
+        Serial.printf("Cold boot: resume book=%d\n", (int)coldResume);
+    }
     recordResetReason();
     xTaskCreatePinnedToCore(watchdogTask, "wd", 3072, nullptr, 1, nullptr, 0);
 
@@ -897,8 +975,8 @@ void setup() {
         showWakeFeedback();
     }
 
-    if (!wakingFromSleep) {
-        // Cold boot: show gnome splash screen.
+    if (!wakingFromSleep && !coldResume) {
+        // Cold boot without an open book: show gnome splash screen.
         display_clear();
         drawGnomeSplash();
         display_update();
@@ -949,8 +1027,8 @@ void setup() {
     wifi_upload_init();
     wifi_upload_set_reader(&reader);
 
-    // Restore state from before deep sleep, or default to library
-    if (wakingFromSleep) {
+    // Restore state from before deep sleep (or the book open at RST), or default to library
+    if (wakingFromSleep || coldResume) {
         Preferences prefs;
         prefs.begin("ereader", true);  // read-only
         int savedState = prefs.getInt("sleepState", (int)STATE_LIBRARY);
@@ -1053,7 +1131,9 @@ void setup() {
 // Helper: advance or go back one page via the physical button
 static void buttonPageForward() {
     lastActivity = millis();
-    if (appState == STATE_HELP) {
+    if (appState == STATE_SEARCH) {
+        if (ui_search_turn(1)) needsRedraw = true;
+    } else if (appState == STATE_HELP) {
         if (ui_help_turn(1)) needsRedraw = true;
     } else if (appState == STATE_TOC) {
         if (ui_reader_toc_turn(reader, tocScroll, 1)) needsRedraw = true;
@@ -1091,7 +1171,9 @@ static void buttonPageForward() {
 
 static void buttonPageBackward() {
     lastActivity = millis();
-    if (appState == STATE_HELP) {
+    if (appState == STATE_SEARCH) {
+        if (ui_search_turn(-1)) needsRedraw = true;
+    } else if (appState == STATE_HELP) {
         if (ui_help_turn(-1)) needsRedraw = true;
     } else if (appState == STATE_TOC) {
         if (ui_reader_toc_turn(reader, tocScroll, -1)) needsRedraw = true;
@@ -1189,6 +1271,10 @@ static void escapeLevel() {
             reader.saveProgress();
             reader.closeBook();
             appState = STATE_LIBRARY;
+            needsRedraw = true;
+            break;
+        case STATE_SEARCH:                       // пошук: на рівень плиток вище, з кореня — у бібліотеку
+            if (!ui_search_up()) appState = STATE_LIBRARY;
             needsRedraw = true;
             break;
         case STATE_MENU: case STATE_GOTO: case STATE_TOC: case STATE_BOOKMARKS:
@@ -1430,6 +1516,7 @@ void loop() {
                     case STATE_WIFI:      handleWifiTouch(tx, ty);              break;
                     case STATE_HELP:      handleHelpTouch(tx, ty);              break;
                     case STATE_SD_FORMAT: handleSdFormatTouch(tx, ty);          break;
+                    case STATE_SEARCH:    handleSearchTouch(tx, ty);            break;
                     case STATE_OPDS_BROWSE:
                     case STATE_OPDS_DOWNLOAD: {
                         opds_store_handle_touch(tx, ty);
@@ -1451,9 +1538,9 @@ void loop() {
     {   // крок «малювання» з назвою екрана — щоб зависання показувало, що саме малювали
         static const char* drawStage[] = {"draw:boot", "draw:library", "draw:reader", "draw:wifi", "draw:menu",
                                           "draw:goto", "draw:toc", "draw:bookmarks", "draw:settings", "draw:ota",
-                                          "draw:opds", "draw:opds-dl", "draw:help", "draw:sd-format"};
+                                          "draw:opds", "draw:opds-dl", "draw:help", "draw:sd-format", "draw:search"};
         int st = (int)appState;
-        wd_beat(st >= 0 && st < 14 ? drawStage[st] : "draw");
+        wd_beat(st >= 0 && st < 15 ? drawStage[st] : "draw");
     }
     // Картка не змонтувалась — у бібліотеці пробувати знову кожні 3 с; вдалося — пересканувати
     if (!library_sd_mounted() && appState == STATE_LIBRARY && (long)(millis() - _sdHoldUntil) >= 0) {
@@ -1490,12 +1577,61 @@ void loop() {
             case STATE_WIFI:      drawWifiScreen();      break;
             case STATE_HELP:      drawHelpScreen();      break;
             case STATE_SD_FORMAT: ui_sdformat_draw(); needsRedraw = false; break;
+            case STATE_SEARCH:    ui_search_draw();   needsRedraw = false; break;
             case STATE_OPDS_BROWSE:
             case STATE_OPDS_DOWNLOAD:
                 opds_store_draw();
                 needsRedraw = false;
                 break;
             default: break;
+        }
+    }
+
+    // Перелік Calibre: оновлювати у фоні, поки людина в бібліотеці чи пошуку (не частіше ніж раз на 10 хв)
+    if ((appState == STATE_LIBRARY || appState == STATE_SEARCH) && !needsRedraw && library_sd_mounted())
+        calibre_index_refresh();
+    if (calibre_index_poll(books)) {
+        updateFilteredIndices();
+        if (libraryScroll >= (int)filteredIndices.size()) libraryScroll = 0;
+        if (appState == STATE_SEARCH) ui_search_rebuild(filteredIndices);
+        if (appState == STATE_LIBRARY || appState == STATE_SEARCH) needsRedraw = true;
+    }
+
+    // Де ми: книжка чи бібліотека — у NVS при кожному переході (лише тоді), щоб холодний старт
+    // (RST, увімкнення) відкрив ту саму книжку, як після сну
+    {
+        bool inBook = reader.getFilepath().length() > 0 &&
+                      (appState == STATE_READER || appState == STATE_MENU || appState == STATE_GOTO ||
+                       appState == STATE_TOC || appState == STATE_BOOKMARKS ||
+                       (appState == STATE_HELP && ui_help_return_state() != STATE_LIBRARY));
+        bool inLib = appState == STATE_LIBRARY;
+        static int savedKind = -1;          // 1 — книжка, 0 — бібліотека
+        static String savedBook;
+        int kind = inBook ? 1 : (inLib ? 0 : savedKind);
+        if (kind >= 0 && (kind != savedKind || (kind == 1 && savedBook != reader.getFilepath()))) {
+            Preferences rp;
+            rp.begin("ereader", false);
+            rp.putInt("sleepState", kind == 1 ? (int)STATE_READER : (int)STATE_LIBRARY);
+            if (kind == 1) rp.putString("sleepBook", reader.getFilepath());
+            rp.end();
+            savedKind = kind;
+            savedBook = kind == 1 ? reader.getFilepath() : String("");
+        }
+    }
+
+    // Позиція з сервера — у фоні, коли сторінка вже на екрані
+    if (!needsRedraw && appState == STATE_READER && reader.getFilepath().length() && reader.takeSyncPending())
+        sync_pull_async(sync_book_id(reader.getFilepath()));
+    {
+        int id = -1;
+        RemotePos rp;
+        if (sync_pull_take(id, rp) && reader.getFilepath().length() && sync_book_id(reader.getFilepath()) == id) {
+            if (reader.userMoved()) Serial.println("SYNC: поки чекали сервер, гортали — лишаю як є");
+            else if (reader.applyRemotePos(rp)) {
+                readerRefresh.fastRefresh = false;
+                readerRefresh.forceFullRefresh = true;
+                needsRedraw = true;
+            }
         }
     }
 

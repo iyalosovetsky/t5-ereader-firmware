@@ -1,4 +1,5 @@
 #include "wifi_upload.h"
+#include "sync.h"
 #include "config.h"
 #include "settings.h"
 #include "reader.h"
@@ -382,6 +383,7 @@ void wifi_upload_start() {
     _errorMsg = "";
     _connectStart = millis();
 
+    sync_wait_idle();
     WiFi.mode(WIFI_STA);
     WiFi.begin(s.wifiSSID.c_str(), s.wifiPass.c_str());
 }

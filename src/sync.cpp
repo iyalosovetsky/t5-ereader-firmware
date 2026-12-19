@@ -78,7 +78,9 @@ RemotePos sync_pull(int bookId) {
 }
 
 double sync_push(int bookId, const String& quote, float frac) {
-    if (bookId < 0 || quote.length() == 0 || !sync_wifi_on()) return 0;
+    if (bookId < 0 || quote.length() == 0) return 0;
+    sync_wait_idle();
+    if (!sync_wifi_on()) return 0;
     HTTPClient http;
     http.setTimeout(5000);
     String url = String(HOME_SERVER) + "/t5/pos/" + bookId;
@@ -148,4 +150,117 @@ void sync_squash_append(String& out, const char* src, size_t len) {
         else if (c < 0x800) { out += (char)(0xC0 | (c >> 6)); out += (char)(0x80 | (c & 0x3F)); }
         else { out += (char)(0xE0 | (c >> 12)); out += (char)(0x80 | ((c >> 6) & 0x3F)); out += (char)(0x80 | (c & 0x3F)); }
     }
+}
+
+// ─── Фонова позиція ─────────────────────────────────────────────────────
+static volatile int _asyncState = 0;        // 0 — нічого, 1 — працює, 2 — готово
+static int _asyncKind = 0;                  // 1 — позиція книжки, 2 — перелік Calibre
+static int _asyncId = -1;
+static RemotePos _asyncRes;
+static uint8_t* _idxBuf = nullptr;
+static size_t _idxLen = 0;
+
+static void pullTask(void*) {
+    RemotePos r = sync_pull(_asyncId);
+    sync_wifi_off();
+    _asyncRes = r;
+    _asyncState = 2;
+    vTaskDelete(nullptr);
+}
+
+bool sync_pull_async(int bookId) {
+    if (bookId < 0 || _asyncState != 0) return false;
+    _asyncKind = 1;
+    _asyncId = bookId;
+    _asyncRes = RemotePos();
+    _asyncState = 1;
+    if (xTaskCreatePinnedToCore(pullTask, "syncpull", 12288, nullptr, 1, nullptr, 0) != pdPASS) {
+        _asyncState = 0;
+        return false;
+    }
+    return true;
+}
+
+bool sync_pull_take(int& bookId, RemotePos& out) {
+    if (_asyncState != 2 || _asyncKind != 1) return false;
+    bookId = _asyncId;
+    out = _asyncRes;
+    _asyncState = 0;
+    return true;
+}
+
+bool sync_busy() { return _asyncState == 1; }
+
+void sync_wait_idle(unsigned long maxMs) {
+    unsigned long t0 = millis();
+    while (_asyncState == 1 && millis() - t0 < maxMs) delay(50);
+}
+
+static void indexTask(void*) {
+    uint8_t* buf = nullptr;
+    size_t len = 0;
+    unsigned long t0 = millis();
+    int code = -1;
+    if (sync_wifi_on()) {
+        HTTPClient http;
+        http.setTimeout(8000);
+        if (http.begin(String(HOME_SERVER) + "/t5/index")) {
+            code = http.GET();
+            int total = http.getSize();
+            WiFiClient* st = code == 200 ? http.getStreamPtr() : nullptr;
+            size_t cap = total > 0 ? (size_t)total + 1 : 128 * 1024;
+            if (st && cap <= 2 * 1024 * 1024) buf = (uint8_t*)ps_malloc(cap);
+            unsigned long last = millis();
+            while (buf && (total < 0 || (int)len < total) && millis() - last < 8000) {
+                size_t av = st->available();
+                if (!av) {
+                    if (!http.connected()) break;
+                    delay(5);
+                    continue;
+                }
+                if (len + av + 1 > cap) {                       // розмір невідомий (chunked) — розширити
+                    size_t ncap = cap * 2;
+                    uint8_t* nb = ncap <= 2 * 1024 * 1024 ? (uint8_t*)ps_realloc(buf, ncap) : nullptr;
+                    if (!nb) { free(buf); buf = nullptr; break; }
+                    buf = nb;
+                    cap = ncap;
+                }
+                int n = st->readBytes(buf + len, av);
+                if (n <= 0) break;
+                len += n;
+                last = millis();
+            }
+            if (buf && total > 0 && (int)len != total) { free(buf); buf = nullptr; }
+            if (buf) buf[len] = 0;
+        }
+        http.end();
+    }
+    sync_wifi_off();
+    Serial.printf("INDEX: GET /t5/index → %d, %u байт за %lu мс\n", code, (unsigned)len, millis() - t0);
+    _idxBuf = buf;
+    _idxLen = buf ? len : 0;
+    _asyncState = 2;
+    vTaskDelete(nullptr);
+}
+
+bool sync_index_async() {
+    if (_asyncState != 0) return false;
+    _asyncKind = 2;
+    _idxBuf = nullptr;
+    _idxLen = 0;
+    _asyncState = 1;
+    if (xTaskCreatePinnedToCore(indexTask, "calidx", 12288, nullptr, 1, nullptr, 0) != pdPASS) {
+        _asyncState = 0;
+        return false;
+    }
+    return true;
+}
+
+bool sync_index_take(uint8_t*& buf, size_t& len) {
+    if (_asyncState != 2 || _asyncKind != 2) return false;
+    buf = _idxBuf;
+    len = _idxLen;
+    _idxBuf = nullptr;
+    _asyncState = 0;
+    return true;
 }

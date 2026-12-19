@@ -1,10 +1,12 @@
 #include "library.h"
+#include "calibre_index.h"
 #include "sync.h"
 #include "config.h"
 #include "epub.h"
 #include "settings.h"
 #include "storage_utils.h"
 #include <SD.h>
+#include <esp_heap_caps.h>
 #include <SPI.h>
 #include "sd_diskio.h"
 #include "ff.h"
@@ -402,38 +404,53 @@ std::vector<BookInfo> library_scan() {
         books.swap(uniq);
     }
 
+    for (auto& b : books) b.remoteId = sync_book_id(b.filepath);
+    calibre_index_merge(books);          // книжки з Calibre, яких немає на картці (+ частка з сервера)
     unsigned long elapsed = millis() - startMs;
     library_sort(books);
     Serial.printf("Library: %d books found in %lums\n", books.size(), elapsed);
     return books;
 }
 
-static String normalized_sort_key(const String& input) {
-    String key = input;
-    key.trim();
-    key.toLowerCase();
-    return key;
+void library_make_keys(std::vector<BookInfo>& books) {
+    heap_caps_malloc_extmem_enable(16);          // authorSort для сотень книжок — у PSRAM (див. calibre_index.cpp)
+    for (auto& b : books) {
+        collate_make(b.title, b.titleKey);
+        if (b.authorSort.length() == 0) b.authorSort = collate_author_sort(b.author);
+        collate_make(b.authorSort.length() ? b.authorSort : b.title, b.authorKey);
+    }
+    heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);
 }
 
+int library_percent(const BookInfo& b) {
+    if (b.hasProgress && b.totalChapters > 0) {
+        int ch = max(0, min(b.progressChapter, b.totalChapters - 1));
+        return min(100, ch * 100 / max(1, b.totalChapters));
+    }
+    if (b.remoteFrac >= 0) return min(100, (int)(b.remoteFrac * 100 + 0.5f));
+    return -1;
+}
+
+// Абетково (collate): цифри й символи, A–Z, тоді українська абетка (Ґ, Є, І, Ї — на своїх місцях)
 void library_sort(std::vector<BookInfo>& books) {
+    library_make_keys(books);
     const uint8_t sortOrder = settings_get().librarySortOrder;
     std::stable_sort(books.begin(), books.end(), [sortOrder](const BookInfo& a, const BookInfo& b) {
+        int t = collate_cmp(a.titleKey, b.titleKey);
         switch (sortOrder) {
             case 1: {
-                String aa = normalized_sort_key(a.author.length() > 0 ? a.author : a.title);
-                String bb = normalized_sort_key(b.author.length() > 0 ? b.author : b.title);
-                if (aa == bb) return normalized_sort_key(a.title) < normalized_sort_key(b.title);
-                return aa < bb;
+                int c = collate_cmp(a.authorKey, b.authorKey);
+                return c != 0 ? c < 0 : t < 0;
             }
             case 2:
                 if (a.lastReadOrder != b.lastReadOrder) return a.lastReadOrder > b.lastReadOrder;
-                return normalized_sort_key(a.title) < normalized_sort_key(b.title);
+                return t < 0;
             case 3:
                 if (a.fileSize != b.fileSize) return a.fileSize > b.fileSize;
-                return normalized_sort_key(a.title) < normalized_sort_key(b.title);
+                return t < 0;
             case 0:
             default:
-                return normalized_sort_key(a.title) < normalized_sort_key(b.title);
+                return t < 0;
         }
     });
 }
@@ -448,19 +465,24 @@ std::vector<int> library_filter(const std::vector<BookInfo>& books,
                 indices.push_back(i);
                 break;
             case FILTER_NEW:
-                if (!b.hasProgress) indices.push_back(i);
+                // на картці — ще не відкривали; з Calibre — додані за останні 30 днів і не початі
+                // (годинника на платі немає — «зараз» = час сервера, коли отримали перелік)
+                if (b.remote ? (b.remoteFrac <= 0 && b.added && calibre_index_now() > b.added &&
+                                calibre_index_now() - b.added < 30u * 86400u)
+                             : !b.hasProgress) indices.push_back(i);
                 break;
             case FILTER_READING:
-                if (b.hasProgress && b.totalChapters > 0 &&
-                    b.progressChapter < b.totalChapters - 1) {
+                if (b.remote ? (b.remoteFrac > 0 && b.remoteFrac < 0.97f)
+                             : (b.hasProgress && b.totalChapters > 0 && b.progressChapter < b.totalChapters - 1))
                     indices.push_back(i);
-                }
                 break;
             case FILTER_FINISHED:
-                if (b.hasProgress && b.totalChapters > 0 &&
-                    b.progressChapter >= b.totalChapters - 1) {
+                if (b.remote ? b.remoteFrac >= 0.97f
+                             : (b.hasProgress && b.totalChapters > 0 && b.progressChapter >= b.totalChapters - 1))
                     indices.push_back(i);
-                }
+                break;
+            case FILTER_LOCAL:
+                if (!b.remote) indices.push_back(i);
                 break;
         }
     }

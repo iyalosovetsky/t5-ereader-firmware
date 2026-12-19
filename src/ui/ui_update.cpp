@@ -3,6 +3,7 @@
 #include "../settings.h"
 #include "../display.h"
 #include "../wifi_upload.h"
+#include "../sync.h"
 #include "../library.h"
 #include "../cover_renderer.h"
 #include "ota_update.h"
@@ -127,6 +128,7 @@ void ui_ota_tick(OtaState& otaState) {
 
     if (WiFi.status() != WL_CONNECTED) {
         Settings& s = settings_get();
+        sync_wait_idle();
         WiFi.mode(WIFI_STA);
         WiFi.begin(s.wifiSSID.c_str(), s.wifiPass.c_str());
         unsigned long start = millis();

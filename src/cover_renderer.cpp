@@ -12,6 +12,7 @@
 #include "settings.h"
 #include <JPEGDEC.h>
 #include <PNGdec.h>
+#include <SD.h>
 
 struct ThumbContext {
     int srcW = 0;
@@ -108,10 +109,53 @@ static void draw_thumb_pixels(int dstX, int dstY, int w, int h, const uint8_t* p
 }
 
 static String make_cache_key(const BookInfo& book, int w, int h) {
-    return book.filepath + "|" + book.coverPath + "|" + String(w) + "x" + String(h);
+    return book.filepath + "|" + String((uint32_t)book.fileSize) + "|" + book.coverPath + "|" + String(w) + "x" + String(h);
 }
 
-static ThumbCacheEntry* find_cache_entry(const String& key) {
+// ─── Мініатюри на картці (/books/.thumbs): бібліотека після старту не декодує обкладинки наново ───
+static const char* THUMB_DIR = "/books/.thumbs";
+static const uint32_t THUMB_MAGIC = 0x38485431;   // "1TH8": заголовок, ширина, висота, далі gray8
+
+static String thumb_path(const String& key) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < key.length(); i++) { h ^= (uint8_t)key[i]; h *= 16777619u; }
+    return String(THUMB_DIR) + "/" + String(h, HEX) + ".g8";
+}
+
+static void thumb_save(const String& key, int w, int h, const uint8_t* px) {
+    if (!SD.exists(THUMB_DIR)) SD.mkdir(THUMB_DIR);
+    String path = thumb_path(key), tmp = path + ".tmp";
+    File f = SD.open(tmp, FILE_WRITE);
+    if (!f) return;
+    uint32_t hdr[3] = {THUMB_MAGIC, (uint32_t)w, (uint32_t)h};
+    size_t n = (size_t)w * h;
+    bool ok = f.write((const uint8_t*)hdr, sizeof hdr) == sizeof hdr && f.write(px, n) == n;
+    f.close();
+    SD.remove(path);
+    if (!ok || !SD.rename(tmp, path)) SD.remove(tmp);
+}
+
+static void store_cache_entry_raw(const String& key, int w, int h, uint8_t* px);   // забирає px
+
+static bool thumb_load(const String& key) {
+    File f = SD.open(thumb_path(key), FILE_READ);
+    if (!f) return false;
+    uint32_t hdr[3] = {0, 0, 0};
+    bool ok = f.read((uint8_t*)hdr, sizeof hdr) == sizeof hdr && hdr[0] == THUMB_MAGIC &&
+              hdr[1] > 0 && hdr[2] > 0 && hdr[1] <= PORTRAIT_W && hdr[2] <= PORTRAIT_H &&
+              f.size() == sizeof hdr + (size_t)hdr[1] * hdr[2];
+    uint8_t* px = ok ? (uint8_t*)ps_malloc((size_t)hdr[1] * hdr[2]) : nullptr;
+    if (px && f.read(px, (size_t)hdr[1] * hdr[2]) != (size_t)hdr[1] * hdr[2]) { free(px); px = nullptr; }
+    f.close();
+    if (!px) return false;
+    store_cache_entry_raw(key, (int)hdr[1], (int)hdr[2], px);
+    return true;
+}
+
+// Великий JPEG — одразу зі зменшенням 1/2…1/8 (обкладинка «Артеміди» 1942×2955: 9 с повним декодуванням)
+static bool jpeg_decode_scaled(ThumbContext& ctx);
+
+static ThumbCacheEntry* find_cache_entry_ram(const String& key) {
     for (auto& entry : g_thumbCache) {
         if (entry.key == key) {
             entry.lastUse = millis();
@@ -119,6 +163,11 @@ static ThumbCacheEntry* find_cache_entry(const String& key) {
         }
     }
     return nullptr;
+}
+
+static ThumbCacheEntry* find_cache_entry(const String& key) {
+    if (ThumbCacheEntry* e = find_cache_entry_ram(key)) return e;
+    return thumb_load(key) ? find_cache_entry_ram(key) : nullptr;
 }
 
 static void evict_oldest_cache_entry() {
@@ -142,8 +191,20 @@ void cover_cache_clear() {
     g_thumbCache.clear();
 }
 
+static void store_cache_entry_raw(const String& key, int w, int h, uint8_t* px) {
+    if (g_thumbCache.size() >= MAX_THUMB_CACHE) evict_oldest_cache_entry();
+    ThumbCacheEntry entry;
+    entry.key = key;
+    entry.w = w;
+    entry.h = h;
+    entry.lastUse = millis();
+    entry.pixels = px;
+    g_thumbCache.push_back(entry);
+}
+
 static void store_cache_entry(const String& key, const ThumbContext& ctx) {
     if (!ctx.pixels || ctx.dstW <= 0 || ctx.dstH <= 0) return;
+    thumb_save(key, ctx.dstW, ctx.dstH, ctx.pixels);
     if (g_thumbCache.size() >= MAX_THUMB_CACHE) {
         evict_oldest_cache_entry();
     }
@@ -258,7 +319,7 @@ bool cover_render_poster(BookInfo& book, int x, int y, int w, int h) {
                 ctx.dstX = x + (w - ctx.dstW) / 2;
                 ctx.dstY = y + (h - ctx.dstH) / 2;
                 g_thumbCtx = &ctx;
-                ok = g_jpeg.decode(0, 0, 0) == 1;
+                ok = jpeg_decode_scaled(ctx);
                 g_thumbCtx = nullptr;
             }
             g_jpeg.close();
@@ -392,7 +453,7 @@ void cover_precache_page(std::vector<BookInfo>& books, const std::vector<int>& f
                     ctx.dstW = std::max(1, drawW);
                     ctx.dstH = std::max(1, drawH);
                     g_thumbCtx = &ctx;
-                    ok = g_jpeg.decode(0, 0, 0) == 1;
+                    ok = jpeg_decode_scaled(ctx);
                     g_thumbCtx = nullptr;
                 }
                 g_jpeg.close();
@@ -426,4 +487,18 @@ void cover_precache_page(std::vector<BookInfo>& books, const std::vector<int>& f
         free(ctx.pixels);
         free(data);
     }
+}
+
+static bool jpeg_decode_scaled(ThumbContext& ctx) {
+    int srcW = ctx.srcW, srcH = ctx.srcH, sc = 1;
+    while (sc < 8 && srcW / (sc * 2) >= ctx.dstW && srcH / (sc * 2) >= ctx.dstH) sc *= 2;
+    int opt = sc == 2 ? JPEG_SCALE_HALF : sc == 4 ? JPEG_SCALE_QUARTER : sc == 8 ? JPEG_SCALE_EIGHTH : 0;
+    ctx.srcW = (srcW + sc - 1) / sc;          // координати рядків приходять уже в зменшеному просторі
+    ctx.srcH = (srcH + sc - 1) / sc;
+    unsigned long t0 = millis();
+    bool ok = g_jpeg.decode(0, 0, opt) == 1;
+    Serial.printf("Cover: JPEG %dx%d → 1/%d за %lu мс\n", srcW, srcH, sc, millis() - t0);
+    ctx.srcW = srcW;
+    ctx.srcH = srcH;
+    return ok;
 }

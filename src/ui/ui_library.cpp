@@ -14,13 +14,39 @@ static const int H = PORTRAIT_H;
 static const int FONT_H = 50;  // UI font height (medium FiraSans advance_y)
 static const int BOOK_ITEM_H = FONT_H * 2 + 12;  // title + info + padding
 
-static const char* filterNames[] = {"ВСІ", "НОВІ", "ЧИТАЮ", "ПРОЧИТ."};
-static const int NUM_FILTERS = 4;
+// Вкладки спільного списку (картка + Calibre): порядок на екрані → фільтр
+static const char* filterNames[] = {"ВСІ", "НА КАРТЦІ", "НОВІ", "ЧИТАЮ", "ПРОЧИТ."};
+static const LibraryFilter TAB_FILTER[] = {FILTER_ALL, FILTER_LOCAL, FILTER_NEW, FILTER_READING, FILTER_FINISHED};
+static const int NUM_FILTERS = 5;
 static const int FILTER_TAB_H = 44;
 static const char* librarySortNames[] = {"Назва", "Автор", "Нещодавні", "Розмір"};
 static const int SD_FMT_BTN_Y = PORTRAIT_H / 2 + 60, SD_FMT_BTN_H = 70;   // кнопка «Форматувати…»
 
 extern BookReader reader;
+bool library_open_entry(int bookIndex);   // main.cpp: відкрити (книжку з Calibre — докачати); true — читаємо
+
+const char* ui_library_filter_name(int filter) {
+    for (int i = 0; i < NUM_FILTERS; i++) if (TAB_FILTER[i] == filter) return filterNames[i];
+    return "";
+}
+
+// Вкладки: ширина — за підписом (меншим шрифтом, якщо не влазять), решта місця — порівну
+static int tabFont() {
+    display_set_font_size(2);
+    int sum = 0;
+    for (int i = 0; i < NUM_FILTERS; i++) sum += display_text_width(filterNames[i]);
+    if (sum + NUM_FILTERS * 16 <= W) return 2;
+    display_set_font_size(1);
+    return 1;
+}
+static int tabEdge(int i) {             // ліва межа i-ї вкладки (i = NUM_FILTERS — правий край); шрифт — tabFont()
+    int tw[NUM_FILTERS], sum = 0;
+    for (int k = 0; k < NUM_FILTERS; k++) { tw[k] = display_text_width(filterNames[k]); sum += tw[k]; }
+    int pad = max(0, (W - sum) / NUM_FILTERS);
+    int x = 0;
+    for (int k = 0; k < i && k < NUM_FILTERS; k++) x += tw[k] + pad;
+    return i >= NUM_FILTERS ? W : x;
+}
 
 static String cleanMetadataText(String text) {
     text.trim();
@@ -34,6 +60,7 @@ static String cleanMetadataText(String text) {
 }
 
 static int bookProgressPercent(const BookInfo& book) {
+    if (book.remote) return library_percent(book);
     if (!book.hasProgress || book.totalChapters <= 0) return -1;
 
     int chapter = book.progressChapter;
@@ -105,7 +132,7 @@ static void drawPosterTextTile(const BookInfo& book, int x, int y, int w, int h)
 
     display_set_font_size(1);
     display_draw_filled_rect(x + 10, y + 10, w - 20, 32, 13);
-    const char* band = "КНИЖКА";
+    const char* band = book.remote ? "У CALIBRE" : "КНИЖКА";
     display_draw_text(x + (w - display_text_width(band)) / 2, y + 34, band, 6);
 
     // низ плитки: рядок автора й рядок відсотка
@@ -118,9 +145,8 @@ static void drawPosterTextTile(const BookInfo& book, int x, int y, int w, int h)
     bottom = fitWidth(bottom, w - 24);
     const int bottomY = y + h - 46;
     display_draw_text(x + (w - display_text_width(bottom.c_str())) / 2, bottomY, bottom.c_str(), 6);
-    if (book.hasProgress && book.totalChapters > 0) {
-        int pct = (book.progressChapter * 100) / max(1, book.totalChapters);
-        if (pct > 100) pct = 100;
+    if (library_percent(book) >= 0) {
+        int pct = library_percent(book);
         char pctStr[10];
         snprintf(pctStr, sizeof(pctStr), "%d%%", pct);
         display_draw_text(x + 14, y + h - 14, pctStr, 4);
@@ -171,30 +197,31 @@ static void drawDefaultPoster(BookInfo& book, int x, int y, int w, int h) {
 static void drawFilterTabs(int activeFilter) {
     int tabY = HEADER_HEIGHT;
     display_draw_filled_rect(0, tabY, W, FILTER_TAB_H, 14);
-
-    int tabW = W / NUM_FILTERS;
+    tabFont();
     for (int i = 0; i < NUM_FILTERS; i++) {
-        int tx = i * tabW;
-        if (i == activeFilter) {
+        int tx = tabEdge(i), tabW = tabEdge(i + 1) - tx;
+        bool active = TAB_FILTER[i] == activeFilter;
+        if (active) {
             display_draw_filled_rect(tx + 2, tabY + 2, tabW - 4, FILTER_TAB_H - 4, 15);
             display_draw_hline(tx + 2, tabY + FILTER_TAB_H - 2, tabW - 4, 0);
         }
         int tw = display_text_width(filterNames[i]);
-        uint8_t color = (i == activeFilter) ? 0 : 6;
-        display_draw_text(tx + (tabW - tw) / 2, tabY + FILTER_TAB_H - 10, filterNames[i], color);
+        display_draw_text(tx + (tabW - tw) / 2, tabY + FILTER_TAB_H - 10, filterNames[i], active ? 0 : 6);
     }
+    display_set_font_size(2);
     display_draw_hline(0, tabY + FILTER_TAB_H, W, 10);
 }
 
 // Нижня смуга з трьох кнопок: ширина кожної — за підписом, решта місця ділиться порівну.
-static const char* FOOTER_LABELS[3] = {"[ Каталог ]", "[ Налаштування ]", "[ ? ]"};
-static int footerEdge(int i) {          // ліва межа i-ї кнопки (i=3 — правий край)
-    int tw[3], sum = 0;
-    for (int k = 0; k < 3; k++) { tw[k] = display_text_width(FOOTER_LABELS[k]); sum += tw[k]; }
-    int pad = max(0, (W - sum) / 3);
+static const int NFOOT = 4;
+static const char* FOOTER_LABELS[NFOOT] = {"Пошук", "Каталог", "Налаштування", "?"};
+static int footerEdge(int i) {          // ліва межа i-ї кнопки (i=NFOOT — правий край)
+    int tw[NFOOT], sum = 0;
+    for (int k = 0; k < NFOOT; k++) { tw[k] = display_text_width(FOOTER_LABELS[k]); sum += tw[k]; }
+    int pad = max(0, (W - sum) / NFOOT);
     int x = 0;
-    for (int k = 0; k < i && k < 3; k++) x += tw[k] + pad;
-    return i >= 3 ? W : x;
+    for (int k = 0; k < i && k < NFOOT; k++) x += tw[k] + pad;
+    return i >= NFOOT ? W : x;
 }
 
 static void drawBottomBar3() {
@@ -202,7 +229,7 @@ static void drawBottomBar3() {
     int barY = H - FOOTER_HEIGHT;
     display_draw_filled_rect(0, barY, W, FOOTER_HEIGHT, 13);
     display_draw_hline(0, barY, W, 8);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < NFOOT; i++) {
         int x0 = footerEdge(i), x1 = footerEdge(i + 1);
         if (i > 0) display_draw_filled_rect(x0 - 1, barY + 4, 2, FOOTER_HEIGHT - 8, 8);
         int tw = display_text_width(FOOTER_LABELS[i]);
@@ -278,7 +305,7 @@ void ui_library_draw(
         int y = HEADER_HEIGHT + FILTER_TAB_H + MARGIN_Y;
 
         int currentIdx = library_find_current_book(books);
-        if (currentIdx >= 0 && filter == FILTER_ALL) {
+        if (currentIdx >= 0 && (filter == FILTER_ALL || filter == FILTER_LOCAL)) {
             int bannerH = FONT_H + 16;
             int bannerY = y + bannerH / 2 + 2;  // Vertically centered baseline
             display_draw_filled_rect(0, y, W, bannerH, 14);
@@ -340,7 +367,7 @@ void ui_library_draw(
         int y = HEADER_HEIGHT + FILTER_TAB_H + MARGIN_Y;
 
         int currentIdx = library_find_current_book(books);
-        if (currentIdx >= 0 && filter == FILTER_ALL) {
+        if (currentIdx >= 0 && (filter == FILTER_ALL || filter == FILTER_LOCAL)) {
             int bannerH = FONT_H + 16;
             int bannerY = y + bannerH / 2 + 2;  // Vertically centered baseline
             display_draw_filled_rect(0, y, W, bannerH, 14);
@@ -403,6 +430,8 @@ void ui_library_draw(
             while (info.length() > 3 && display_text_width(info.c_str()) > metaMaxW) {
                 info = text_shorten(info);
             }
+            if (book.remote) info += info.length() ? " · у Calibre" : "у Calibre";
+            while (info.length() > 3 && display_text_width(info.c_str()) > metaMaxW) info = text_shorten(info);
             if (info.length() > 0) display_draw_text(rowX + 10, itemY + metaBaselineY, info.c_str(), 8);
         }
 
@@ -464,11 +493,12 @@ AppState ui_library_touch(
 
     if (y > H - FOOTER_HEIGHT) {
         display_set_font_size(2);          // межі кнопок рахуються тим самим шрифтом, що й малювались
-        if (x < footerEdge(1)) {
+        if (x < footerEdge(1)) return STATE_SEARCH;
+        if (x < footerEdge(2)) {
             opds_store_init();
             return STATE_OPDS_BROWSE;
         }
-        if (x >= footerEdge(2)) return STATE_HELP;
+        if (x >= footerEdge(3)) return STATE_HELP;
         return STATE_SETTINGS;
     }
 
@@ -483,9 +513,12 @@ AppState ui_library_touch(
     }
 
     if (y >= HEADER_HEIGHT && y < HEADER_HEIGHT + FILTER_TAB_H) {
-        int tabW = W / NUM_FILTERS;
-        int newFilter = x / tabW;
-        if (newFilter >= 0 && newFilter < NUM_FILTERS && newFilter != filter) {
+        tabFont();
+        int pos = 0;
+        while (pos < NUM_FILTERS - 1 && x >= tabEdge(pos + 1)) pos++;
+        display_set_font_size(2);
+        int newFilter = TAB_FILTER[pos];
+        if (newFilter != filter) {
             filter = newFilter;
             scroll = 0;
             filteredIndices = library_filter(books, (LibraryFilter)filter);
@@ -501,14 +534,11 @@ AppState ui_library_touch(
     int currentIdx = library_find_current_book(books);
     int listStartY = HEADER_HEIGHT + FILTER_TAB_H + MARGIN_Y;
 
-    if (currentIdx >= 0 && filter == FILTER_ALL) {
+    if (currentIdx >= 0 && (filter == FILTER_ALL || filter == FILTER_LOCAL)) {
         int bannerBottom = listStartY + FONT_H + 16 + MARGIN_Y;
         if (y > listStartY && y < bannerBottom) {
             Serial.printf("Continue reading: %s\n", books[currentIdx].filepath.c_str());
-            if (reader.openBook(books[currentIdx].filepath.c_str())) {
-                return STATE_READER;
-            }
-            return STATE_LIBRARY;
+            return library_open_entry(currentIdx) ? STATE_READER : STATE_LIBRARY;
         }
         listStartY = bannerBottom;
     }
@@ -532,9 +562,7 @@ AppState ui_library_touch(
                         int vi = scroll + row * cols + col;
                         if (vi >= 0 && vi < numVisible && vi < scroll + cardsPerPage) {
                             int bi = filteredIndices[vi];
-                            Serial.printf("Opening book: %s\n", books[bi].filepath.c_str());
-                            if (reader.openBook(books[bi].filepath.c_str())) return STATE_READER;
-                            return STATE_LIBRARY;
+                            return library_open_entry(bi) ? STATE_READER : STATE_LIBRARY;
                         }
                     }
                 }
@@ -577,8 +605,7 @@ AppState ui_library_touch(
             int vi = scroll + (y - listStartY) / BOOK_ITEM_H;
             if (vi >= 0 && vi < numVisible && vi < scroll + maxVis) {
                 int bi = filteredIndices[vi];
-                Serial.printf("Opening book: %s\n", books[bi].filepath.c_str());
-                if (reader.openBook(books[bi].filepath.c_str())) return STATE_READER;
+                if (library_open_entry(bi)) return STATE_READER;
             }
         }
     }
