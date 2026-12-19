@@ -217,15 +217,28 @@ static void drawFilterTabs(int activeFilter) {
     display_draw_hline(0, tabY + FILTER_TAB_H, W, 10);
 }
 
-static void drawBottomBarSplit(const char* left, const char* right) {
+// Нижня смуга з трьох кнопок: ширина кожної — за підписом, решта місця ділиться порівну.
+static const char* FOOTER_LABELS[3] = {"[ Каталог ]", "[ Налаштування ]", "[ ? ]"};
+static int footerEdge(int i) {          // ліва межа i-ї кнопки (i=3 — правий край)
+    int tw[3], sum = 0;
+    for (int k = 0; k < 3; k++) { tw[k] = display_text_width(FOOTER_LABELS[k]); sum += tw[k]; }
+    int pad = max(0, (W - sum) / 3);
+    int x = 0;
+    for (int k = 0; k < i && k < 3; k++) x += tw[k] + pad;
+    return i >= 3 ? W : x;
+}
+
+static void drawBottomBar3() {
+    display_set_font_size(2);
     int barY = H - FOOTER_HEIGHT;
     display_draw_filled_rect(0, barY, W, FOOTER_HEIGHT, 13);
     display_draw_hline(0, barY, W, 8);
-    display_draw_filled_rect(W / 2 - 1, barY + 4, 2, FOOTER_HEIGHT - 8, 8);
-    int lw = display_text_width(left);
-    display_draw_text(W / 4 - lw / 2, barY + FOOTER_HEIGHT - 12, left, 3);
-    int rw = display_text_width(right);
-    display_draw_text(W * 3 / 4 - rw / 2, barY + FOOTER_HEIGHT - 12, right, 3);
+    for (int i = 0; i < 3; i++) {
+        int x0 = footerEdge(i), x1 = footerEdge(i + 1);
+        if (i > 0) display_draw_filled_rect(x0 - 1, barY + 4, 2, FOOTER_HEIGHT - 8, 8);
+        int tw = display_text_width(FOOTER_LABELS[i]);
+        display_draw_text((x0 + x1 - tw) / 2, barY + FOOTER_HEIGHT - 12, FOOTER_LABELS[i], 3);
+    }
 }
 
 void ui_library_draw(
@@ -424,7 +437,7 @@ void ui_library_draw(
         }
     }
 
-    drawBottomBarSplit("[ Каталог ]", "[ Налаштування ]");
+    drawBottomBar3();
 
     // Pre-cache next page covers in poster view mode
     if (settings_get().libraryViewMode == 1 && !books.empty()) {
@@ -453,10 +466,12 @@ AppState ui_library_touch(
     std::vector<int>& filteredIndices
 ) {
     if (y > H - FOOTER_HEIGHT) {
-        if (x < W / 2) {
+        display_set_font_size(2);          // межі кнопок рахуються тим самим шрифтом, що й малювались
+        if (x < footerEdge(1)) {
             opds_store_init();
             return STATE_OPDS_BROWSE;
         }
+        if (x >= footerEdge(2)) return STATE_HELP;
         return STATE_SETTINGS;
     }
 

@@ -21,6 +21,7 @@
 #include "ui/ui_reader.h"
 #include "ui/ui_settings.h"
 #include "ui/ui_update.h"
+#include "ui/ui_help.h"
 #include <WiFi.h>
 #include <Preferences.h>
 #include <qrcode.h>
@@ -469,6 +470,11 @@ static void drawWifiScreen() {
     needsRedraw = false;
 }
 
+static void drawHelpScreen() {
+    ui_help_draw();
+    needsRedraw = false;
+}
+
 
 // ═══════════════════════════════════════════════════════════════════
 // Touch handlers
@@ -501,6 +507,13 @@ static void handleLibraryTouch(int x, int y) {
         return;
     }
 
+    if (newState == STATE_HELP) {
+        ui_help_open(STATE_LIBRARY);
+        appState = STATE_HELP;
+        needsRedraw = true;
+        return;
+    }
+
     needsRedraw = true;
 }
 
@@ -513,6 +526,7 @@ static void handleMenuTouch(int x, int y) {
     AppState newState = ui_reader_menu_touch(x, y, reader, readerRefresh);
     if (newState == STATE_TOC) tocScroll = 0;
     if (newState == STATE_BOOKMARKS) bmScroll = 0;
+    if (newState == STATE_HELP) ui_help_open(STATE_MENU);
     appState = newState;
     needsRedraw = true;
 }
@@ -569,6 +583,13 @@ static void handleOtaTouch(int x, int y) {
     needsRedraw = true;
 }
 
+static void handleHelpTouch(int x, int y) {
+    AppState newState = ui_help_touch(x, y);
+    if (newState == STATE_READER || newState == STATE_MENU) readerRefresh.fastRefresh = false;
+    appState = newState;
+    needsRedraw = true;
+}
+
 static void handleWifiTouch(int x, int y) {
     AppState newState = ui_wifi_touch(x, y, books, filteredIndices);
     updateFilteredIndices();
@@ -614,6 +635,9 @@ static void enterDeepSleep(bool triggeredByButton) {
         // Collapse reader overlay states back to reader
         if (appState == STATE_MENU || appState == STATE_GOTO || appState == STATE_TOC || appState == STATE_BOOKMARKS) {
             resumeState = (int)STATE_READER;
+        }
+        if (appState == STATE_HELP) {
+            resumeState = (int)(ui_help_return_state() == STATE_LIBRARY ? STATE_LIBRARY : STATE_READER);
         }
         // Transient states resume to library
         if (appState == STATE_WIFI || appState == STATE_OTA_CHECK || appState == STATE_SETTINGS ||
@@ -952,7 +976,9 @@ void setup() {
 // Helper: advance or go back one page via the physical button
 static void buttonPageForward() {
     lastActivity = millis();
-    if (appState == STATE_READER) {
+    if (appState == STATE_HELP) {
+        if (ui_help_turn(1)) needsRedraw = true;
+    } else if (appState == STATE_READER) {
         if (reader.nextPage()) {
             readerRefresh.fastRefresh = !reader.didChapterChange();
             if (reader.didChapterChange()) readerRefresh.chapterJump = true;
@@ -980,7 +1006,9 @@ static void buttonPageForward() {
 
 static void buttonPageBackward() {
     lastActivity = millis();
-    if (appState == STATE_READER) {
+    if (appState == STATE_HELP) {
+        if (ui_help_turn(-1)) needsRedraw = true;
+    } else if (appState == STATE_READER) {
         if (reader.prevPage()) {
             readerRefresh.fastRefresh = !reader.didChapterChange();
             if (reader.didChapterChange()) readerRefresh.chapterJump = true;
@@ -1066,6 +1094,9 @@ static void escapeLevel() {
             break;
         case STATE_OTA_CHECK:
             handleOtaTouch(W / 2, H - 20);
+            break;
+        case STATE_HELP:                         // як «[ Закрити ]»
+            handleHelpTouch(W / 2, H - 10);
             break;
         case STATE_OPDS_BROWSE: {                // каталог: на рівень вище, з кореня — у бібліотеку
             OpdsStoreState& os = opds_store_state();
@@ -1283,6 +1314,7 @@ void loop() {
                     case STATE_SETTINGS:  handleSettingsTouch(tx, ty);          break;
                     case STATE_OTA_CHECK: handleOtaTouch(tx, ty);              break;
                     case STATE_WIFI:      handleWifiTouch(tx, ty);              break;
+                    case STATE_HELP:      handleHelpTouch(tx, ty);              break;
                     case STATE_OPDS_BROWSE:
                     case STATE_OPDS_DOWNLOAD: {
                         opds_store_handle_touch(tx, ty);
@@ -1304,9 +1336,9 @@ void loop() {
     {   // крок «малювання» з назвою екрана — щоб зависання показувало, що саме малювали
         static const char* drawStage[] = {"draw:boot", "draw:library", "draw:reader", "draw:wifi", "draw:menu",
                                           "draw:goto", "draw:toc", "draw:bookmarks", "draw:settings", "draw:ota",
-                                          "draw:opds", "draw:opds-dl"};
+                                          "draw:opds", "draw:opds-dl", "draw:help"};
         int st = (int)appState;
-        wd_beat(st >= 0 && st < 12 ? drawStage[st] : "draw");
+        wd_beat(st >= 0 && st < 13 ? drawStage[st] : "draw");
     }
     // Redraw if needed
     if (needsRedraw) {
@@ -1320,6 +1352,7 @@ void loop() {
             case STATE_SETTINGS:  drawSettingsScreen();  break;
             case STATE_OTA_CHECK: drawOtaScreen();       break;
             case STATE_WIFI:      drawWifiScreen();      break;
+            case STATE_HELP:      drawHelpScreen();      break;
             case STATE_OPDS_BROWSE:
             case STATE_OPDS_DOWNLOAD:
                 opds_store_draw();

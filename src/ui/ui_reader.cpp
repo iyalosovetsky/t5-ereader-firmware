@@ -377,6 +377,10 @@ void ui_reader_menu_draw(BookReader& reader) {
     display_draw_hline(MARGIN_X, y + 18, W - MARGIN_X * 2, 12);
     y += MENU_ITEM_H;
 
+    display_draw_text(indent, y, "Довідка", 0);
+    display_draw_hline(MARGIN_X, y + 18, W - MARGIN_X * 2, 12);
+    y += MENU_ITEM_H;
+
     // Hint at bottom
     const char* hint = "Торкніться поза меню";
     int hw = display_text_width(hint);
@@ -398,7 +402,7 @@ AppState ui_reader_menu_touch(int x, int y, BookReader& reader,
     // Shift touch zone up so it aligns with what the user sees.
     int zoneTop = MENU_START_Y + 40 - FONT_H;
     int row = (y - zoneTop) / MENU_ITEM_H;
-    int rowCount = reader.hasNavigationHistory() ? 6 : 5;
+    int rowCount = reader.hasNavigationHistory() ? 7 : 6;
 
     if (y >= zoneTop && y < zoneTop + MENU_ITEM_H * rowCount) {
         refresh.fastRefresh = false;
@@ -432,6 +436,9 @@ AppState ui_reader_menu_touch(int x, int y, BookReader& reader,
                 reader.closeBook();
                 setNeedsRedraw(true);
                 return STATE_LIBRARY;
+            case 5: // Довідка
+                setNeedsRedraw(true);
+                return STATE_HELP;
         }
     }
 

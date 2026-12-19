@@ -13,5 +13,6 @@ enum AppState {
     STATE_SETTINGS,     // settings page
     STATE_OTA_CHECK,    // OTA update check / download
     STATE_OPDS_BROWSE,  // Browsing OPDS catalog
-    STATE_OPDS_DOWNLOAD // Download in progress
+    STATE_OPDS_DOWNLOAD, // Download in progress
+    STATE_HELP          // довідка: тапи й кнопки
 };
