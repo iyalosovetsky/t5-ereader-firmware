@@ -110,6 +110,10 @@ static void cmd(const String& c, int appState) {
     } else if (c.startsWith("jump ")) {          // jump <spine> <цитата> — перехід за цитатою (як після синхронізації)
         int sp = c.indexOf(' ', 5);
         debug_jump(c.substring(5, sp).toInt(), c.substring(sp + 1));
+    } else if (c == "hangtest") {               // перевірка програмного сторожового таймера: цикл навмисно стоїть
+        Serial.println("HANGTEST");
+        wd_beat("hangtest");
+        for (;;) delay(1000);
     } else if (c == "resets") {
         debug_print_resets();
         Serial.println("END");

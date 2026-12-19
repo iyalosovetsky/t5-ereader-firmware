@@ -13,3 +13,6 @@ int debug_console_take_button();
 // A USB host (not just a charger) is talking to the board: SOF frames are arriving.
 // Light and deep sleep are skipped then — in sleep the USB-JTAG port goes deaf.
 bool usb_host_active();
+
+// Програмний сторожовий таймер (main.cpp): «цикл живий», для довгих операцій — з їхніх колбеків прогресу
+void wd_beat(const char* stage);

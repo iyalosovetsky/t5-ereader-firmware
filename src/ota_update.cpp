@@ -2,6 +2,7 @@
 #include "config.h"
 #include "home_server.h"
 #include "fw_build.h"
+#include "debug_console.h"
 
 #include <WiFi.h>
 #include <HTTPClient.h>
@@ -214,6 +215,7 @@ bool ota_install_update(std::function<void(int)> progressCallback) {
         }
 
         written += bytesRead;
+        wd_beat("ota");
 
         if (contentLength > 0 && progressCallback) {
             int pct = (int)(written * 100 / contentLength);

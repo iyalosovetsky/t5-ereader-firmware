@@ -1,4 +1,5 @@
 #include "home_server.h"
+#include "debug_console.h"
 #include "opds_client.h"
 #include "config.h"
 #include <WiFi.h>
@@ -266,6 +267,7 @@ bool OpdsClient::downloadEpub(const String& url,
         if (bytesRead <= 0) break;
 
         file.write(buf, bytesRead);
+        wd_beat("download");
         downloaded += bytesRead;
 
         if (totalSize > 0 && onProgress) {

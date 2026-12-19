@@ -3,6 +3,7 @@
 #include "display.h"
 #include "settings.h"
 #include "sync.h"
+#include "debug_console.h"
 #include <ArduinoJson.h>
 #include <WiFi.h>
 #include <SD.h>
@@ -560,6 +561,7 @@ void opds_store_handle_touch(int x, int y) {
                     server.username, server.password,
                     [](int pct) {
                         _state.downloadPct = pct;
+                        wd_beat("download");
                         if (pct % 10 == 0) {
                             // Redraw progress
                             opds_store_draw();

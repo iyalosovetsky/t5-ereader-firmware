@@ -291,8 +291,8 @@ std::vector<BookInfo> library_scan() {
     }
 
     // Одна книжка — один запис: та сама назва й автор (без регістру й розділових знаків) у різних файлах
-    // (давня копія й завантажена з домашньої бібліотеки «<id> Назва.epub»). Лишається та, яку читали
-    // останньою (її прогрес), за рівних — з номером Calibre (у неї синхронізація позиції). Файли не чіпаємо.
+    // (давня копія й завантажена з домашньої бібліотеки «<id> Назва.epub»). Лишається з номером Calibre
+    // (у неї синхронізація позиції), серед рівних — та, яку читали останньою. Файли не чіпаємо.
     {
         std::vector<BookInfo> uniq;
         for (auto& b : books) {
@@ -303,8 +303,10 @@ std::vector<BookInfo> library_scan() {
                     if (sync_squash(uniq[i].title) + "|" + sync_squash(uniq[i].author) == key) { same = i; break; }
             if (same < 0) { uniq.push_back(b); continue; }
             BookInfo& o = uniq[same];
-            bool takeNew = b.lastReadOrder != o.lastReadOrder ? b.lastReadOrder > o.lastReadOrder
-                                                              : (sync_book_id(b.filepath) >= 0 && sync_book_id(o.filepath) < 0);
+            // З номером Calibre — завжди (позицію бере з сервера; прогрес давньої копії лишається в її файлі),
+            // інакше — та, яку читали останньою
+            bool bId = sync_book_id(b.filepath) >= 0, oId = sync_book_id(o.filepath) >= 0;
+            bool takeNew = bId != oId ? bId : b.lastReadOrder > o.lastReadOrder;
             Serial.printf("Library: дублікат «%s»: %s і %s — показую %s\n", b.title.c_str(), o.filepath.c_str(),
                           b.filepath.c_str(), takeNew ? b.filepath.c_str() : o.filepath.c_str());
             if (takeNew) o = b;

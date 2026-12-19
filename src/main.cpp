@@ -223,6 +223,29 @@ static void updateFilteredIndices() {
     filteredIndices = library_filter(books, libraryFilter);
 }
 
+// ─── Програмний сторожовий таймер циклу ───────────────────────────────
+// Сторожовий таймер Arduino за циклом не стежить: зависла плата просто стоїть (2026-12-19, бібліотека
+// в простої). Окрема задача: цикл не крутився WD_HANG_MS — запис «HANG <крок>» у NVS і перезапуск.
+static volatile unsigned long _wdBeat = 0;
+static volatile const char* _wdStage = "boot";
+static const unsigned long WD_HANG_MS = 90000;
+void wd_beat(const char* stage) { _wdBeat = millis(); _wdStage = stage; }
+
+static void watchdogTask(void*) {
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(5000));
+        if (_wdBeat && millis() - _wdBeat > WD_HANG_MS) {
+            Preferences d;
+            d.begin("diag", false);
+            d.putString("hang", String((const char*)_wdStage) + " " + String((millis() - _wdBeat) / 1000) + " с");
+            d.end();
+            Serial.printf("HANG: цикл стоїть %lu с на кроці «%s» — перезапуск\n", (millis() - _wdBeat) / 1000, (const char*)_wdStage);
+            delay(200);
+            esp_restart();
+        }
+    }
+}
+
 // ─── Причини перезапусків (NVS «diag»: останні 5) ────────────────────
 static String _bootWarning;      // минулий старт — після збою: показати в бібліотеці один раз
 
@@ -253,6 +276,16 @@ static void recordResetReason() {
     Serial.printf("RESET #%u: %s (%d)\n", (unsigned)n, resetName(r), r);
     if (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT || r == ESP_RST_BROWNOUT)
         _bootWarning = String("Минулого разу — збій (") + resetName(r) + ")";
+    d.begin("diag", false);
+    String hang = d.getString("hang", "");
+    if (hang.length()) {                       // програмний сторожовий таймер перезапустив після зависання
+        d.remove("hang");
+        snprintf(key, sizeof key, "r%u", (unsigned)(n % 5));
+        d.putString(key, String(n) + " HANG " + hang);
+        _bootWarning = "Минулого разу — зависання (" + hang + ")";
+        Serial.printf("RESET #%u: після зависання на кроці %s\n", (unsigned)n, hang.c_str());
+    }
+    d.end();
 }
 
 void debug_print_resets() {
@@ -323,6 +356,7 @@ static void drawProgressPct(int pct) {      // цифра під смужкою 
 }
 
 static void openingProgress(const char* stage, int pct, bool canStart) {
+    wd_beat("opening");
     debug_console_poll_passive((int)appState);     // знімки екрана під час відкриття (tools/t5ctl.py shot)
     if (!stage || (!_progShown && !canStart)) return;
     unsigned long now = millis();
@@ -732,6 +766,7 @@ void setup() {
                             wakeReason == ESP_SLEEP_WAKEUP_TIMER);
     Serial.printf("Wakeup cause: %d (fromSleep=%d)\n", (int)wakeReason, wakingFromSleep);
     recordResetReason();
+    xTaskCreatePinnedToCore(watchdogTask, "wd", 3072, nullptr, 1, nullptr, 0);
 
     // Top button is sleep / wake; middle button is for page turns.
     // Both are active LOW.
@@ -982,6 +1017,7 @@ void debug_dump_page() {
 }
 
 void loop() {
+    wd_beat("console");
     debug_console_poll((int)appState);
     if (appState == STATE_WIFI) {
         wifi_upload_handle();
@@ -1006,6 +1042,7 @@ void loop() {
     }
 
     // Poll top button (GPIO 21): single=next page, double=prev page, hold=sleep — active LOW
+    wd_beat("button");
     bool btnPressed = (digitalRead(BUTTON_PIN) == LOW);
     {   // діагностика: кожна зміна стану кнопки — у журнал
         static int lastRaw = -1;
@@ -1061,7 +1098,9 @@ void loop() {
     static TouchPoint lastTouchPt;
 
     TouchPoint currentPt;
+    wd_beat("touch");
     bool currentTouch = touch_read(currentPt);
+    wd_beat("touch-done");
 
     if (currentTouch && !lastTouchState) {
         // Touch down
@@ -1183,6 +1222,7 @@ void loop() {
         needsRedraw = true;
     }
 
+    wd_beat("draw");
     // Redraw if needed
     if (needsRedraw) {
         switch (appState) {
@@ -1206,6 +1246,7 @@ void loop() {
 
     // Pre-caching removed — lines are stored on SD card now
 
+    wd_beat("sleep-check");
     // Deep sleep check
     unsigned long sleepMs = (unsigned long)settings_get().sleepTimeoutMin * 60UL * 1000UL;
     if (millis() - lastActivity > sleepMs && !usb_host_active()) {
