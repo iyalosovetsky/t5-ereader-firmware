@@ -23,11 +23,11 @@ void wifi_upload_set_reader(BookReader* reader) { _reader = reader; }
 
 static const char UPLOAD_HTML[] PROGMEM = R"rawliteral(
 <!DOCTYPE html>
-<html>
+<html lang="uk">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>E-Reader Upload</title>
+<title>Читалка T5 — завантаження</title>
 <style>
   body { font-family: sans-serif; max-width: 600px; margin: 40px auto; padding: 0 20px; background: #f5f5f5; }
   h1 { color: #333; }
@@ -48,30 +48,30 @@ static const char UPLOAD_HTML[] PROGMEM = R"rawliteral(
 </style>
 </head>
 <body>
-<h1>E-Reader Upload</h1>
+<h1>Читалка T5</h1>
 <div class="upload-form">
-  <p>Upload EPUB files to <code>/books</code> and PNG/JPG sleep images to <code>/sleep</code>.</p>
+  <p>Книжки EPUB потраплять у <code>/books</code>, картинки PNG/JPG для екрана сну — у <code>/sleep</code>.</p>
   <form method="POST" action="/upload" enctype="multipart/form-data">
     <input type="file" name="file" accept=".epub,.png,.jpg,.jpeg"><br>
-    <button type="submit">Upload</button>
+    <button type="submit">Завантажити</button>
   </form>
 </div>
 <div class="books">
-  <h2>Books on device</h2>
+  <h2>Книжки на пристрої</h2>
   <ul id="booklist"></ul>
 </div>
 <div class="books">
-  <h2>Sleep images</h2>
+  <h2>Картинки для сну</h2>
   <ul id="imagelist"></ul>
 </div>
 <div class="settings-form">
-  <h2>WiFi Settings</h2>
-  <label>SSID</label>
+  <h2>Налаштування Wi-Fi</h2>
+  <label>Мережа (SSID)</label>
   <input type="text" id="wifiSSID">
-  <label>Password</label>
+  <label>Пароль</label>
   <input type="password" id="wifiPass">
   <br><br>
-  <button onclick="saveSettings()">Save WiFi Settings</button>
+  <button onclick="saveSettings()">Зберегти</button>
   <div id="settingsStatus" class="status" style="display:none"></div>
 </div>
 <script>
@@ -80,10 +80,10 @@ fetch('/list').then(r=>r.json()).then(d=>{
   d.books.forEach(f=>{
     const li=document.createElement('li');
     const span=document.createElement('span');span.textContent=f;
-    const btn=document.createElement('button');btn.textContent='Delete';btn.className='del-btn';
-    btn.onclick=function(){if(confirm('Delete '+f+'?')){
+    const btn=document.createElement('button');btn.textContent='Видалити';btn.className='del-btn';
+    btn.onclick=function(){if(confirm('Видалити «'+f+'»?')){
       fetch('/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({filename:f})})
-      .then(r=>r.json()).then(r=>{if(r.ok){li.remove();}else{alert(r.error||'Delete failed');}});
+      .then(r=>r.json()).then(r=>{if(r.ok){li.remove();}else{alert(r.error||'Не вдалося видалити');}});
     }};
     li.appendChild(span);li.appendChild(btn);ul.appendChild(li);
   });
@@ -96,30 +96,30 @@ function saveSettings(){
   fetch('/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(s)})
   .then(r=>r.json()).then(r=>{
     const el=document.getElementById('settingsStatus');el.style.display='block';
-    if(r.ok){el.className='status success';el.textContent='Settings saved! Reconnect to new WiFi on next upload.';}
-    else{el.className='status error';el.textContent=r.error||'Save failed';}
+    if(r.ok){el.className='status success';el.textContent='Збережено. Нова мережа — з наступного підключення.';}
+    else{el.className='status error';el.textContent=r.error||'Не вдалося зберегти';}
   });
 }
 function doSearch(){
   const q=document.getElementById('searchQ').value;
   if(!q)return;
-  document.getElementById('searchResults').innerHTML='Searching...';
+  document.getElementById('searchResults').innerHTML='Шукаю…';
   fetch('/search?q='+encodeURIComponent(q)).then(r=>r.json()).then(d=>{
     const el=document.getElementById('searchResults');
-    if(!d.results||d.results.length===0){el.innerHTML='No results found.';return;}
-    let html='<p>'+d.results.length+' results in "'+d.book+'":</p><ul>';
+    if(!d.results||d.results.length===0){el.innerHTML='Нічого не знайдено.';return;}
+    let html='<p>Знайдено '+d.results.length+(d.results.length>=20?' (перші 20)':'')+' у «'+d.book.replace(/</g,'&lt;')+'»:</p><ul>';
     d.results.forEach(r=>{
-      html+='<li>Ch '+(r.ch+1)+': ...'+r.ctx.replace(/</g,'&lt;')+'...</li>';
+      html+='<li>Розд. '+(r.ch+1)+': …'+r.ctx.replace(/</g,'&lt;')+'…</li>';
     });
     el.innerHTML=html+'</ul>';
-  }).catch(e=>{document.getElementById('searchResults').innerHTML='Error: '+e;});
+  }).catch(e=>{document.getElementById('searchResults').innerHTML='Помилка: '+e;});
 }
 </script>
 <div class="books">
-  <h2>Search Book</h2>
-  <p style="color:#666">Search the currently open book (open a book on the device first)</p>
-  <input type="text" id="searchQ" placeholder="Enter search term..." style="width:70%">
-  <button onclick="doSearch()">Search</button>
+  <h2>Пошук у книжці</h2>
+  <p style="color:#666">Шукає в книжці, відкритій на пристрої (спершу відкрийте її)</p>
+  <input type="text" id="searchQ" placeholder="Слово чи фраза…" style="width:70%">
+  <button onclick="doSearch()">Знайти</button>
   <div id="searchResults" style="margin-top:10px"></div>
 </div>
 </body>
@@ -147,8 +147,10 @@ static void handleUploadComplete() {
         _uploadFile.close();
     }
     _server.send(200, "text/html",
-        "<html><body><h2>Upload complete!</h2>"
-        "<p><a href='/'>Back to upload page</a></p></body></html>");
+        "<!DOCTYPE html><html lang='uk'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'></head>"
+        "<body style='font-family:sans-serif;max-width:600px;margin:40px auto;padding:0 20px'>"
+        "<h2>Завантажено!</h2><p><a href='/'>Назад до сторінки завантаження</a></p></body></html>");
 }
 
 static void handleUploadData() {
@@ -232,7 +234,7 @@ static void handleSettings() {
     StaticJsonDocument<256> doc;
     DeserializationError err = deserializeJson(doc, body);
     if (err) {
-        _server.send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid JSON\"}");
+        _server.send(400, "application/json", "{\"ok\":false,\"error\":\"Неправильний JSON\"}");
         return;
     }
     Settings& s = settings_get();
@@ -248,7 +250,7 @@ static void handleDelete() {
     StaticJsonDocument<256> doc;
     DeserializationError err = deserializeJson(doc, body);
     if (err || !doc.containsKey("filename")) {
-        _server.send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid request\"}");
+        _server.send(400, "application/json", "{\"ok\":false,\"error\":\"Неправильний запит\"}");
         return;
     }
     String filename = doc["filename"].as<String>();
@@ -257,7 +259,7 @@ static void handleDelete() {
     // Delete the book file
     String bookPath = String(BOOKS_DIR) + filename;
     if (!SD.exists(bookPath.c_str())) {
-        _server.send(404, "application/json", "{\"ok\":false,\"error\":\"File not found\"}");
+        _server.send(404, "application/json", "{\"ok\":false,\"error\":\"Файл не знайдено\"}");
         return;
     }
     SD.remove(bookPath.c_str());
@@ -280,19 +282,49 @@ static void handleDelete() {
     _server.send(200, "application/json", "{\"ok\":true}");
 }
 
+// Нижній регістр і для кирилиці (Arduino toLowerCase знає лише ASCII); довжина в байтах не змінюється
+static String utf8Lower(const String& in) {
+    String s = in;
+    for (int i = 0; i < (int)s.length(); i++) {
+        uint8_t c = s[i];
+        if (c >= 'A' && c <= 'Z') { s.setCharAt(i, c + 32); continue; }
+        if (i + 1 >= (int)s.length()) break;
+        uint8_t d = s[i + 1];
+        if (c == 0xD0 && d >= 0x90 && d <= 0x9F) { s.setCharAt(i + 1, d + 0x20); i++; }                  // А–П
+        else if (c == 0xD0 && d >= 0xA0 && d <= 0xAF) { s.setCharAt(i, 0xD1); s.setCharAt(i + 1, d - 0x20); i++; }   // Р–Я
+        else if (c == 0xD0 && d >= 0x80 && d <= 0x8F) { s.setCharAt(i, 0xD1); s.setCharAt(i + 1, d + 0x10); i++; }   // Ѐ–Џ: Є І Ї Ё
+        else if (c == 0xD2 && d == 0x90) { s.setCharAt(i + 1, 0x91); i++; }                              // Ґ
+        else if (c >= 0xC0) i++;
+    }
+    return s;
+}
+
+// Рядок для JSON: лапки й \ екрановані, керівні символи (\n, мітки картинок \x01) — пробіл
+static String jsonEsc(const String& in) {
+    String out;
+    out.reserve(in.length() + 8);
+    for (int i = 0; i < (int)in.length(); i++) {
+        char c = in[i];
+        if (c == '"' || c == '\\') { out += '\\'; out += c; }
+        else if ((uint8_t)c < 0x20) out += ' ';
+        else out += c;
+    }
+    return out;
+}
+
 static void handleSearch() {
     if (!_reader || _reader->getTitle().length() == 0) {
-        _server.send(400, "application/json", "{\"ok\":false,\"error\":\"No book open\"}");
+        _server.send(400, "application/json", "{\"ok\":false,\"error\":\"На пристрої не відкрито книжку\"}");
         return;
     }
     String query = _server.arg("q");
     if (query.length() == 0) {
-        _server.send(400, "application/json", "{\"ok\":false,\"error\":\"Empty query\"}");
+        _server.send(400, "application/json", "{\"ok\":false,\"error\":\"Порожній запит\"}");
         return;
     }
-    query.toLowerCase();
+    query = utf8Lower(query);
 
-    String json = "{\"book\":\"" + _reader->getTitle() + "\",\"results\":[";
+    String json = "{\"book\":\"" + jsonEsc(_reader->getTitle()) + "\",\"results\":[";
     int totalChapters = _reader->getTotalChapters();
     int found = 0;
     const int MAX_RESULTS = 20;
@@ -300,18 +332,17 @@ static void handleSearch() {
     for (int ch = 0; ch < totalChapters && found < MAX_RESULTS; ch++) {
         yield();
         String text = _reader->getParser().getChapterText(ch);
-        String lower = text;
-        lower.toLowerCase();
+        String lower = utf8Lower(text);   // та сама довжина в байтах — позиції збігаються з text
         int pos = 0;
         while (pos >= 0 && found < MAX_RESULTS) {
             pos = lower.indexOf(query, pos);
             if (pos < 0) break;
             // Extract context: 40 chars around match
-            int ctxStart = max(0, pos - 20);
-            int ctxEnd = min((int)text.length(), pos + (int)query.length() + 20);
-            String context = text.substring(ctxStart, ctxEnd);
-            context.replace("\"", "'");
-            context.replace("\n", " ");
+            int ctxStart = max(0, pos - 60);
+            int ctxEnd = min((int)text.length(), pos + (int)query.length() + 60);
+            while (ctxStart > 0 && ((uint8_t)text[ctxStart] & 0xC0) == 0x80) ctxStart--;   // не посеред літери
+            while (ctxEnd < (int)text.length() && ((uint8_t)text[ctxEnd] & 0xC0) == 0x80) ctxEnd++;
+            String context = jsonEsc(text.substring(ctxStart, ctxEnd));
             if (found > 0) json += ",";
             json += "{\"ch\":" + String(ch) + ",\"pos\":" + String(pos) +
                     ",\"ctx\":\"" + context + "\"}";
@@ -339,7 +370,7 @@ void wifi_upload_start() {
     const Settings& s = settings_get();
     if (s.wifiSSID.length() == 0) {
         _error = true;
-        _errorMsg = "No WiFi configured";
+        _errorMsg = "Wi-Fi не налаштовано";
         Serial.println("WiFi: No SSID configured");
         return;
     }
@@ -397,7 +428,7 @@ void wifi_upload_handle() {
             WiFi.mode(WIFI_OFF);
 
             _error = true;
-            _errorMsg = "Connection failed";
+            _errorMsg = "Не вдалося під'єднатися";
             _connecting = false;
         }
     }
