@@ -18,4 +18,5 @@ bool sync_wifi_on(unsigned long timeoutMs = 7000);
 void sync_wifi_off();
 RemotePos sync_pull(int bookId);
 double sync_push(int bookId, const String& quote, float frac);   // час запису на сервері або 0
-String sync_squash(const String& s);         // лише літери й цифри, малими (ё → е) — для порівняння цитат
+String sync_squash(const String& s);
+void sync_squash_append(String& out, const char* p, size_t len);   // те саме, дописати до out         // лише літери й цифри, малими (ё → е) — для порівняння цитат

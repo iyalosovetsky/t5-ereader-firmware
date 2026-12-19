@@ -2,6 +2,8 @@
 #include "config.h"
 #include "display.h"
 #include "settings.h"
+#include "sync.h"
+#include <ArduinoJson.h>
 #include <WiFi.h>
 #include <SD.h>
 
@@ -85,31 +87,25 @@ OpdsStoreState& opds_store_state() { return _state; }
 bool opds_store_needs_library_refresh() { return _needsLibraryRefresh; }
 void opds_store_clear_refresh_flag() { _needsLibraryRefresh = false; }
 
-// Check if a book file already exists on device
-static bool bookOnDevice(const String& title) {
-    File dir = SD.open(BOOKS_DIR);
-    if (!dir) return false;
-    File entry;
-    while ((entry = dir.openNextFile())) {
-        if (!entry.isDirectory()) {
-            String name = String(entry.name());
-            name.toLowerCase();
-            if (name.endsWith(".epub")) {
-                // Simple title match
-                String nameNoExt = name.substring(0, name.lastIndexOf('.'));
-                String lowerTitle = title;
-                lowerTitle.toLowerCase();
-                if (lowerTitle.indexOf(nameNoExt) >= 0 || nameNoExt.indexOf(lowerTitle) >= 0) {
-                    entry.close();
-                    dir.close();
-                    return true;
-                }
-            }
+// Чи вже є ця книжка на пристрої: назва (й автор, якщо відомий) з кешу бібліотеки, без регістру й розділових
+// знаків — ім'я файлу давньої копії буває зовсім інше («9789669485502_artemida.epub»)
+static bool bookOnDevice(const String& title, const String& author = "") {
+    String t = sync_squash(title), a = sync_squash(author);
+    if (!t.length()) return false;
+    File f = SD.open("/books/.library_cache.json", FILE_READ);
+    if (!f) return false;
+    DynamicJsonDocument doc(32768);
+    bool found = false;
+    if (deserializeJson(doc, f) == DeserializationError::Ok) {
+        for (JsonObject o : doc.as<JsonArray>()) {
+            if (sync_squash(o["title"] | "") != t) continue;
+            String oa = sync_squash(o["author"] | "");
+            if (a.length() && oa.length() && oa != a) continue;
+            if (SD.exists(o["path"] | "")) { found = true; break; }
         }
-        entry.close();
     }
-    dir.close();
-    return false;
+    f.close();
+    return found;
 }
 
 // Generate a safe filename from title
@@ -343,7 +339,7 @@ static void drawStore() {
         if (e.isNavigation) {
             display_draw_text(W - MARGIN - display_text_width(">"), y + FONT_H - 12, ">", 3);
         } else {
-            bool onDevice = bookOnDevice(e.title);
+            bool onDevice = bookOnDevice(e.title, e.author);
             const char* btn = onDevice ? "Є" : "[ ВЗЯТИ ]";
             int btnTw = display_text_width(btn);
             display_draw_text(W - MARGIN - btnTw, y + FONT_H - 12, btn, onDevice ? 8 : 3);
@@ -541,6 +537,16 @@ void opds_store_handle_touch(int x, int y) {
                     _state.statusMsg = "Уже є на пристрої";
                     return;
                 }
+                // Та сама книжка під іншим ім'ям: перший дотик — попередження, другий (за 15 с) — копія
+                static int confirmIdx = -1;
+                static unsigned long confirmAt = 0;
+                if (bookOnDevice(e.title, e.author) && !(confirmIdx == entryIdx && millis() - confirmAt < 15000)) {
+                    confirmIdx = entryIdx;
+                    confirmAt = millis();
+                    _state.statusMsg = "Уже є. Ще раз — завантажити";
+                    return;
+                }
+                confirmIdx = -1;
 
                 _state.downloading = true;
                 _state.downloadPct = 0;

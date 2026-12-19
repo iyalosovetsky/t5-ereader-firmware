@@ -294,23 +294,32 @@ static unsigned long _progLast = 0;
 static String _progStage;
 static const int PROG_Y = 470, PROG_H = 170;
 
+static const int PB_X = 70, PB_W = W - 140, PB_Y = PROG_Y + 70, PB_H = 18;   // смужка
+static int _progFill = 0;                                                    // заповнено пікселів
+
 static void drawProgressBody(const char* stage, int pct) {
     display_draw_filled_rect(0, PROG_Y, W, PROG_H, 15);
     display_set_font_size(2);
     int sw = display_text_width(stage);
     display_draw_text((W - sw) / 2, PROG_Y + 40, stage, 0);
-    int bx = 70, bw = W - 140, by = PROG_Y + 70, bh = 18;
-    display_draw_rect(bx, by, bw, bh, 0);
+    display_draw_rect(PB_X, PB_Y, PB_W, PB_H, 0);
+    _progFill = 0;
     if (pct >= 0) {
-        display_draw_filled_rect(bx + 3, by + 3, (bw - 6) * min(pct, 100) / 100, bh - 6, 0);
-        char p[8];
-        snprintf(p, sizeof p, "%d%%", min(pct, 100));
-        display_set_font_size(1);
-        int pw = display_text_width(p);
-        display_draw_text((W - pw) / 2, by + bh + 40, p, 6);
+        _progFill = (PB_W - 6) * min(pct, 100) / 100;
+        display_draw_filled_rect(PB_X + 3, PB_Y + 3, _progFill, PB_H - 6, 0);
     } else {
-        display_draw_filled_rect(bx + 3, by + 3, bw - 6, bh - 6, 12);   // невідомо скільки — сіра смужка
+        display_draw_filled_rect(PB_X + 3, PB_Y + 3, PB_W - 6, PB_H - 6, 12);   // невідомо скільки — сіра смужка
     }
+}
+
+static void drawProgressPct(int pct) {      // цифра під смужкою — у малому прямокутнику
+    display_draw_filled_rect(W / 2 - 50, PB_Y + PB_H + 12, 100, 36, 15);
+    if (pct < 0) return;
+    char p[8];
+    snprintf(p, sizeof p, "%d%%", min(pct, 100));
+    display_set_font_size(1);
+    int pw = display_text_width(p);
+    display_draw_text((W - pw) / 2, PB_Y + PB_H + 40, p, 6);
 }
 
 static void openingProgress(const char* stage, int pct, bool canStart) {
@@ -318,7 +327,7 @@ static void openingProgress(const char* stage, int pct, bool canStart) {
     if (!stage || (!_progShown && !canStart)) return;
     unsigned long now = millis();
     bool newStage = _progStage != stage;
-    if (_progShown && !newStage && now - _progLast < 1000) return;
+    if (_progShown && !newStage && now - _progLast < 700) return;
     display_push_font();
     if (!_progShown) {
         display_fill_screen(15);
@@ -333,11 +342,22 @@ static void openingProgress(const char* stage, int pct, bool canStart) {
         int aw = display_text_width(a.c_str());
         display_draw_text((W - aw) / 2, 390, a.c_str(), 6);
         drawProgressBody(stage, pct);
+        drawProgressPct(pct);
         display_update_fast();
         _progShown = true;
-    } else {
+    } else if (newStage) {                      // новий етап: підпис і смужка заново (з очищенням)
         drawProgressBody(stage, pct);
+        drawProgressPct(pct);
         display_update_reader_body(0, PROG_Y, W, PROG_H);
+    } else if (pct >= 0) {                      // той самий етап: відсоток лише росте — дописати новий шматок
+        int fill = (PB_W - 6) * min(pct, 100) / 100;
+        if (fill > _progFill) {
+            display_draw_filled_rect(PB_X + 3 + _progFill, PB_Y + 3, fill - _progFill, PB_H - 6, 0);
+            display_update_area_add(PB_X + 3 + _progFill, PB_Y + 3, fill - _progFill, PB_H - 6);
+            _progFill = fill;
+        }
+        drawProgressPct(pct);
+        display_update_reader_body(W / 2 - 50, PB_Y + PB_H + 12, 100, 36);
     }
     display_pop_font();
     Serial.printf("PROGRESS %s %d%% (%lums)\n", stage, pct, millis() - now);
@@ -945,6 +965,13 @@ static void buttonPageBackward() {
             needsRedraw = true;
         }
     }
+}
+
+void debug_jump(int spine, const String& quote) {
+    unsigned long t0 = millis();
+    bool ok = reader.jumpToQuote(spine, quote);
+    Serial.printf("JUMP %s %lums page=%d\n", ok ? "OK" : "FAIL", millis() - t0, reader.getCurrentPage());
+    needsRedraw = true;
 }
 
 void debug_dump_page() {

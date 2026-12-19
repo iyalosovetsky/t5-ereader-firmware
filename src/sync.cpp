@@ -113,13 +113,20 @@ static bool keepCp(uint32_t c) {
 String sync_squash(const String& s) {
     String out;
     out.reserve(s.length());
-    const uint8_t* p = (const uint8_t*)s.c_str();
-    while (*p) {
+    sync_squash_append(out, s.c_str(), s.length());
+    return out;
+}
+
+void sync_squash_append(String& out, const char* src, size_t len) {
+    const uint8_t* p = (const uint8_t*)src;
+    const uint8_t* e = p + len;
+    while (p < e && *p) {
         uint32_t c; int n;
         if (*p < 0x80) { c = *p; n = 1; }
         else if ((*p & 0xE0) == 0xC0) { c = *p & 0x1F; n = 2; }
         else if ((*p & 0xF0) == 0xE0) { c = *p & 0x0F; n = 3; }
         else { c = *p & 0x07; n = 4; }
+        if (p + n > e) break;
         for (int i = 1; i < n; i++) {
             if ((p[i] & 0xC0) != 0x80) { n = i; c = 0; break; }
             c = (c << 6) | (p[i] & 0x3F);
@@ -132,5 +139,4 @@ String sync_squash(const String& s) {
         else if (c < 0x800) { out += (char)(0xC0 | (c >> 6)); out += (char)(0x80 | (c & 0x3F)); }
         else { out += (char)(0xE0 | (c >> 12)); out += (char)(0x80 | ((c >> 6) & 0x3F)); out += (char)(0x80 | (c & 0x3F)); }
     }
-    return out;
 }

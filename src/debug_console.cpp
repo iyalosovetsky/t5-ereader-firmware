@@ -11,6 +11,7 @@
 #include "soc/usb_serial_jtag_struct.h"
 
 void debug_dump_page();
+void debug_jump(int spine, const String& quote);   // main.cpp
 void debug_print_resets();   // main.cpp
 bool usb_host_active();   // main.cpp: current reader page lines
 
@@ -106,6 +107,9 @@ static void cmd(const String& c, int appState) {
         Serial.printf("STRIP len=%u at=%d crc=%08x n=%u\n", (unsigned)t.length(), at,
                       (unsigned)esp_rom_crc32_le(0, (const uint8_t*)t.c_str(), t.length()), (unsigned)part.length());
         Serial.print(part); Serial.print("\nEND\n");
+    } else if (c.startsWith("jump ")) {          // jump <spine> <цитата> — перехід за цитатою (як після синхронізації)
+        int sp = c.indexOf(' ', 5);
+        debug_jump(c.substring(5, sp).toInt(), c.substring(sp + 1));
     } else if (c == "resets") {
         debug_print_resets();
         Serial.println("END");
@@ -143,7 +147,7 @@ void debug_console_poll(int appState) {
             Serial.flush();
             Serial.setTxTimeoutMs(0);
         }
-        else if (_line.length() < 200) _line += ch;
+        else if (_line.length() < 400) _line += ch;
     }
 }
 

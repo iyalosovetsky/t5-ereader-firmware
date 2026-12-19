@@ -977,17 +977,30 @@ bool BookReader::jumpToQuote(int spine, const String& quote) {
         _currentPage = 0;
         loadChapter(spine);
     }
+    // Кеш рядків блоками по 4 КБ (рядок за рядком через readStringUntil 927 КБ «Артеміди» — десятки секунд)
     File f = SD.open(_lineCachePath, FILE_READ);
     if (!f) return false;
     String all;
     all.reserve(f.size());
     std::vector<uint32_t> starts;
-    starts.reserve(_totalLines);
-    for (int i = 0; i < _totalLines && f.available(); i++) {
-        String line = f.readStringUntil('\n');
-        starts.push_back(all.length());
-        if (!inline_image_is_marker(line) && !inline_image_is_continuation(line)) all += sync_squash(line);
-        if ((i & 255) == 0) yield();
+    starts.reserve(_totalLines + 1);
+    starts.push_back(0);
+    static char buf[4096];
+    std::string cur;                               // рядок, що не вмістився в блок
+    bool marker = false;                           // рядок-картинка (\x01…) — без тексту
+    while (int n = f.read((uint8_t*)buf, sizeof buf)) {
+        int a = 0;
+        for (int i = 0; i < n; i++) {
+            if (buf[i] != '\n') continue;
+            cur.append(buf + a, i - a);
+            if (!cur.empty() && cur[0] == IMG_MARKER_BYTE) marker = true;
+            if (!marker) sync_squash_append(all, cur.data(), cur.size());
+            cur.clear(); marker = false;
+            starts.push_back(all.length());
+            a = i + 1;
+        }
+        cur.append(buf + a, n - a);
+        yield();
     }
     f.close();
     int k = all.indexOf(q);

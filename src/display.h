@@ -16,7 +16,8 @@ void display_update_sleep();         // full refresh for sleep image; preserves 
 void display_update_medium();        // medium refresh for chapter jumps (~1s, 2 cycles)
 void display_update_fast();          // lighter full-screen refresh for page turns (1 cycle)
 void display_update_reader_body(int x, int y, int w, int h, bool strongCleanup = false);
-void display_update_partial();        // partial update (no clear, no flash)
+void display_update_partial();
+void display_update_area_add(int x, int y, int w, int h);   // без очищення: лише дописати темніше (смужка поступу)        // partial update (no clear, no flash)
 void display_update_mode(bool fullRefresh);  // select mode
 int  display_text_width(const char* text);
 // Drop the last whole UTF-8 character (and a previous ellipsis) and append "…" — for fitting titles to a width

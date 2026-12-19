@@ -69,6 +69,7 @@ def run(s, args):
         send(s, "resets")
         while (l := wait_line(s, "")) != "END":
             if l.startswith("RESETS"): print(l)
+    elif c == "jump": send(s, "jump " + " ".join(args[1:])); print(wait_line(s, "JUMP", 120))
     elif c == "heap": send(s, "heap"); print(wait_line(s, "HEAP"))
     elif c == "crc": send(s, "crc " + " ".join(args[1:])); print(wait_line(s, "CRC", 120))
     elif c == "head":

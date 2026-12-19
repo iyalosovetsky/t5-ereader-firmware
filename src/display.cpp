@@ -558,6 +558,18 @@ void display_update_reader_body(int x, int y, int w, int h, bool strongCleanup) 
     _partialCount = 0;
 }
 
+// Дописати область без очищення (без спалаху): для того, що лише темнішає — заповнення смужки поступу.
+void display_update_area_add(int x, int y, int w, int h) {
+    if (!_pfb) return;
+    Rect_t area;
+    uint8_t* region = rotatePortraitRegion(x, y, w, h, area);
+    if (!region || area.width <= 0 || area.height <= 0) { if (region) free(region); return; }
+    epd_poweron();
+    epd_draw_grayscale_image(area, region);
+    epd_poweroff_all();
+    free(region);
+}
+
 // Partial update: draw without clearing (no white flash)
 void display_update_partial() {
     if (!_pfb || !_lfb) return;
