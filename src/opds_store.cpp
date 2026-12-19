@@ -94,7 +94,7 @@ static bool bookOnDevice(const String& title, const String& author = "") {
     if (!t.length()) return false;
     File f = SD.open("/books/.library_cache.json", FILE_READ);
     if (!f) return false;
-    DynamicJsonDocument doc(32768);
+    DynamicJsonDocument doc(65536);
     bool found = false;
     if (deserializeJson(doc, f) == DeserializationError::Ok) {
         for (JsonObject o : doc.as<JsonArray>()) {

@@ -70,7 +70,7 @@ static std::vector<CacheEntry> loadCache() {
     File f = SD.open(CACHE_PATH, FILE_READ);
     if (!f) return cache;
 
-    DynamicJsonDocument doc(8192);
+    DynamicJsonDocument doc(65536);   // 8 КБ — це ~30 книжок, далі кеш не читався й кожен EPUB відкривався знову
     DeserializationError err = deserializeJson(doc, f);
     f.close();
     if (err) return cache;
@@ -92,7 +92,7 @@ static std::vector<CacheEntry> loadCache() {
 }
 
 static void saveCache(const std::vector<CacheEntry>& cache) {
-    DynamicJsonDocument doc(8192);
+    DynamicJsonDocument doc(65536);
     JsonArray arr = doc.to<JsonArray>();
     for (const auto& e : cache) {
         JsonObject obj = arr.createNestedObject();
@@ -130,6 +130,8 @@ static void scanDir(File& dir, const char* path,
     File entry;
     while ((entry = dir.openNextFile()) && books.size() < MAX_BOOKS) {
         if (entry.isDirectory()) {
+            // службові теки (.linecache з сотнями файлів кешу, .progress…) — не книжки: обхід їх займав секунди
+            if (entry.name()[0] == '.') { entry.close(); continue; }
             String subpath = String(path) + "/" + entry.name();
             scanDir(entry, subpath.c_str(), books, cache, newCache);
         } else {
