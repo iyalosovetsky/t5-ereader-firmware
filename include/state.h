@@ -14,5 +14,6 @@ enum AppState {
     STATE_OTA_CHECK,    // OTA update check / download
     STATE_OPDS_BROWSE,  // Browsing OPDS catalog
     STATE_OPDS_DOWNLOAD, // Download in progress
-    STATE_HELP          // довідка: тапи й кнопки
+    STATE_HELP,         // довідка: тапи й кнопки
+    STATE_SD_FORMAT     // підтвердження форматування SD-картки без файлової системи
 };

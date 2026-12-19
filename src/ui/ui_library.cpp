@@ -18,6 +18,7 @@ static const char* filterNames[] = {"ВСІ", "НОВІ", "ЧИТАЮ", "ПРО�
 static const int NUM_FILTERS = 4;
 static const int FILTER_TAB_H = 44;
 static const char* librarySortNames[] = {"Назва", "Автор", "Нещодавні", "Розмір"};
+static const int SD_FMT_BTN_Y = PORTRAIT_H / 2 + 60, SD_FMT_BTN_H = 70;   // кнопка «Форматувати…»
 
 extern BookReader reader;
 
@@ -226,15 +227,28 @@ void ui_library_draw(
     int numVisible = (int)visibleIdx.size();
 
     if (books.empty() && !library_sd_mounted()) {      // картка не прочиталась — main пробує ще раз кожні 3 с
+        SdStatus st = library_sd_status();
+        const char* l1 = st == SD_STATUS_NO_CARD ? "SD-картку не знайдено"
+                       : st == SD_STATUS_NO_FS   ? "Картка без файлової системи"
+                       :                           "SD-картка не читається";
+        const char* l2 = st == SD_STATUS_NO_CARD ? "Вставте картку."
+                       : st == SD_STATUS_NO_FS   ? "Нова, exFAT або пошкоджена."
+                       :                           "Перевірте, чи вставлена картка.";
         int cy = H / 2 - 60;
-        const char* l1 = "SD-картка не читається";
         display_draw_text((W - display_text_width(l1)) / 2, cy, l1, 0);
         cy += FONT_H + 4;
-        const char* l2 = "Перевірте, чи вставлена картка.";
         display_draw_text((W - display_text_width(l2)) / 2, cy, l2, 6);
         cy += FONT_H + 4;
-        const char* l3 = "Пробую ще раз сама…";
-        display_draw_text((W - display_text_width(l3)) / 2, cy, l3, 6);
+        if (st == SD_STATUS_NO_FS) {
+            const char* b = "Форматувати…";
+            int bw = display_text_width(b) + 60;
+            display_draw_rect((W - bw) / 2, SD_FMT_BTN_Y, bw, SD_FMT_BTN_H, 0);
+            display_draw_rect((W - bw) / 2 + 1, SD_FMT_BTN_Y + 1, bw - 2, SD_FMT_BTN_H - 2, 0);
+            display_draw_text((W - display_text_width(b)) / 2, SD_FMT_BTN_Y + SD_FMT_BTN_H / 2 + 12, b, 0);
+        } else {
+            const char* l3 = "Пробую ще раз сама…";
+            display_draw_text((W - display_text_width(l3)) / 2, cy, l3, 6);
+        }
     } else if (books.empty()) {
         int cy = H / 2 - 60;
         const char* line1 = "Книжок немає";
@@ -443,6 +457,11 @@ AppState ui_library_touch(
     int& filter,
     std::vector<int>& filteredIndices
 ) {
+    if (books.empty() && library_sd_status() == SD_STATUS_NO_FS &&
+        y >= SD_FMT_BTN_Y - 10 && y <= SD_FMT_BTN_Y + SD_FMT_BTN_H + 10) {
+        return STATE_SD_FORMAT;
+    }
+
     if (y > H - FOOTER_HEIGHT) {
         display_set_font_size(2);          // межі кнопок рахуються тим самим шрифтом, що й малювались
         if (x < footerEdge(1)) {

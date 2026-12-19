@@ -1,5 +1,6 @@
 #include "debug_console.h"
 #include <Arduino.h>
+#include <vector>
 #include "display.h"
 #include "touch.h"
 #include "config.h"
@@ -11,10 +12,14 @@
 #include <esp_heap_caps.h>
 #include <soc/soc_memory_types.h>
 #include "soc/usb_serial_jtag_struct.h"
+#include "sd_diskio.h"
+#include "ff.h"
+#include "diskio.h"
+#include "library.h"
 
 void debug_dump_page();
 void debug_open(const String& path);   // main.cpp
-void debug_sd_drop(int holdSec);        // main.cpp
+void debug_sd_drop(int holdSec, int fakeStatus);   // main.cpp
 void debug_jump(int spine, const String& quote);   // main.cpp
 void debug_print_resets();   // main.cpp
 bool usb_host_active();   // main.cpp: current reader page lines
@@ -133,8 +138,10 @@ static void cmd(const String& c, int appState) {
                       (unsigned)GPIO.func_out_sel_cfg[0].oen_inv_sel, (unsigned)(GPIO.enable & 1), (unsigned)(GPIO.out & 1),
                       (unsigned)(GPIO.in & 1), (unsigned)mux, (unsigned)((mux >> MCU_SEL_S) & 7),
                       (unsigned)((mux & FUN_IE) ? 1 : 0), (unsigned)((mux & FUN_PU) ? 1 : 0));
-    } else if (c.startsWith("sddrop")) {        // sddrop [N] — як «картка відпала»; N с не монтувати знову
-        debug_sd_drop(c.length() > 7 ? c.substring(7).toInt() : 0);
+    } else if (c.startsWith("sddrop")) {        // sddrop [N [S]] — як «картка відпала»; N с не монтувати; S — показати стан
+        String a = c.length() > 7 ? c.substring(7) : String();   // 1 немає, 2 без файлової системи, 3 помилка
+        int sp = a.indexOf(' ');
+        debug_sd_drop(a.toInt(), sp > 0 ? a.substring(sp + 1).toInt() : -1);
         Serial.println("SDDROP");
     } else if (c == "resets") {
         debug_print_resets();
@@ -154,6 +161,72 @@ static void cmd(const String& c, int appState) {
         if (!d) { Serial.println("ERR"); return; }
         for (File e = d.openNextFile(); e; e = d.openNextFile()) Serial.printf("LS %s %u\n", e.name(), (unsigned)e.size());
         Serial.println("END");
+    } else if (c.startsWith("lsr ")) {           // lsr <тека> — усі файли рекурсивно (резервна копія картки)
+        std::vector<String> stack{c.substring(4)};
+        while (!stack.empty()) {
+            String dir = stack.back(); stack.pop_back();
+            File d = SD.open(dir);
+            if (!d) continue;
+            for (File e = d.openNextFile(); e; e = d.openNextFile()) {
+                String p = String(e.path());
+                if (e.isDirectory()) { Serial.printf("LSR D %s\n", p.c_str()); stack.push_back(p); }
+                else Serial.printf("LSR F %u %s\n", (unsigned)e.size(), p.c_str());
+                wd_beat("console:lsr");
+            }
+        }
+        Serial.println("END");
+    } else if (c.startsWith("get ")) {           // get <шлях> — увесь файл: GET <розмір>, байти, CRC
+        File f = SD.open(c.substring(4), FILE_READ);
+        if (!f) { Serial.println("GET ERR"); return; }
+        Serial.printf("GET %u\n", (unsigned)f.size());
+        static uint8_t buf[4096]; uint32_t crc = 0;
+        while (int n = f.read(buf, sizeof buf)) { crc = esp_rom_crc32_le(crc, buf, n); Serial.write(buf, n); wd_beat("console:get"); }
+        f.close();
+        Serial.printf("\nCRC %08x\nEND\n", (unsigned)crc);
+    } else if (c.startsWith("put ")) {           // put <розмір> <шлях> — далі сирі байти шматками по 4096 з «K» після кожного
+        int sp = c.indexOf(' ', 4);
+        size_t size = c.substring(4, sp).toInt();
+        String path = c.substring(sp + 1);
+        for (int i = 1; i < (int)path.length(); i++)          // теки на шляху
+            if (path[i] == '/') { String d = path.substring(0, i); if (!SD.exists(d)) SD.mkdir(d); }
+        File f = SD.open(path, FILE_WRITE);
+        if (!f) { Serial.println("PUT ERR open"); return; }
+        Serial.setRxBufferSize(8192);
+        Serial.println("PUTGO");
+        static uint8_t buf[4096]; uint32_t crc = 0; size_t got = 0; bool ok = true;
+        while (got < size) {
+            size_t want = min(sizeof buf, size - got), have = 0;
+            unsigned long t0 = millis();
+            while (have < want && millis() - t0 < 5000) {
+                int a = Serial.available();
+                if (a > 0) have += Serial.readBytes(buf + have, min((size_t)a, want - have));
+                else delay(1);
+            }
+            if (have < want) { ok = false; break; }
+            if (f.write(buf, have) != have) { ok = false; break; }
+            crc = esp_rom_crc32_le(crc, buf, have); got += have;
+            wd_beat("console:put");
+            Serial.print("K\n"); Serial.flush();
+        }
+        f.close();
+        Serial.setRxBufferSize(256);
+        if (ok) Serial.printf("PUT OK %08x %u\n", (unsigned)crc, (unsigned)got);
+        else { SD.remove(path); Serial.printf("PUT ERR at %u\n", (unsigned)got); }
+    } else if (c == "sdwipe YES") {             // зробити картку «без файлової системи»: нулі в секторі 0 і в завантажувальному
+        library_sd_unmount();                   // секторі розділу (та його копії). Самі дані не чіпаються. Лише для тесту форматування.
+        SD.end();
+        uint8_t pdrv = sdcard_init(SD_CS, &SPI, 1000000);
+        static uint8_t sec[512];
+        if (pdrv != 0xFF) disk_initialize(pdrv);           // sdcard_init лише реєструє диск
+        if (pdrv == 0xFF || !sd_read_raw(pdrv, sec, 0)) { Serial.println("SDWIPE ERR read"); if (pdrv != 0xFF) sdcard_uninit(pdrv); return; }
+        uint32_t lba = 0;
+        if (sec[510] == 0x55 && sec[511] == 0xAA && sec[0x1C2] != 0)
+            lba = sec[0x1C6] | (sec[0x1C7] << 8) | (sec[0x1C8] << 16) | ((uint32_t)sec[0x1C9] << 24);
+        memset(sec, 0, sizeof sec);
+        bool ok = sd_write_raw(pdrv, sec, 0);
+        if (lba) ok &= sd_write_raw(pdrv, sec, lba) && sd_write_raw(pdrv, sec, lba + 6);
+        sdcard_uninit(pdrv);
+        Serial.printf("SDWIPE %s mbr0 vbr=%u\n", ok ? "OK" : "ERR", (unsigned)lba);
     } else if (c == "state") {
         Serial.printf("STATE %d\n", appState);
     } else if (c.length()) {

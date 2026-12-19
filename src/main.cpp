@@ -22,6 +22,7 @@
 #include "ui/ui_settings.h"
 #include "ui/ui_update.h"
 #include "ui/ui_help.h"
+#include "ui/ui_sdformat.h"
 #include <WiFi.h>
 #include <Preferences.h>
 #include <qrcode.h>
@@ -526,6 +527,13 @@ static void handleLibraryTouch(int x, int y) {
         return;
     }
 
+    if (newState == STATE_SD_FORMAT) {
+        ui_sdformat_open();
+        appState = STATE_SD_FORMAT;
+        needsRedraw = true;
+        return;
+    }
+
     if (newState == STATE_HELP) {
         ui_help_open(STATE_LIBRARY);
         appState = STATE_HELP;
@@ -609,6 +617,13 @@ static void handleHelpTouch(int x, int y) {
     needsRedraw = true;
 }
 
+static void handleSdFormatTouch(int x, int y) {
+    appState = ui_sdformat_touch(x, y);
+    lastTouchOrButtonTime = millis();
+    lastActivity = millis();
+    needsRedraw = true;
+}
+
 static void handleWifiTouch(int x, int y) {
     AppState newState = ui_wifi_touch(x, y, books, filteredIndices);
     updateFilteredIndices();
@@ -660,7 +675,7 @@ static void enterDeepSleep(bool triggeredByButton) {
         }
         // Transient states resume to library
         if (appState == STATE_WIFI || appState == STATE_OTA_CHECK || appState == STATE_SETTINGS ||
-            appState == STATE_OPDS_BROWSE || appState == STATE_OPDS_DOWNLOAD) {
+            appState == STATE_OPDS_BROWSE || appState == STATE_OPDS_DOWNLOAD || appState == STATE_SD_FORMAT) {
             resumeState = (int)STATE_LIBRARY;
         }
         prefs.putInt("sleepState", resumeState);
@@ -1068,9 +1083,10 @@ void debug_jump(int spine, const String& quote) {
 
 static unsigned long _sdHoldUntil = 0;     // консоль sddrop N: N секунд не монтувати (щоб побачити екран)
 
-void debug_sd_drop(int holdSec) {
+void debug_sd_drop(int holdSec, int fakeStatus) {
     _sdHoldUntil = millis() + holdSec * 1000UL;
     library_sd_unmount();
+    if (fakeStatus >= 0) library_sd_fake_status((SdStatus)fakeStatus);
     books.clear();
     updateFilteredIndices();
     appState = STATE_LIBRARY;
@@ -1130,6 +1146,10 @@ static void escapeLevel() {
             break;
         case STATE_OTA_CHECK:
             handleOtaTouch(W / 2, H - 20);
+            break;
+        case STATE_SD_FORMAT:                    // як «Скасувати»
+            appState = STATE_LIBRARY;
+            needsRedraw = true;
             break;
         case STATE_HELP:                         // як «[ Закрити ]»
             handleHelpTouch(W / 2, H - 10);
@@ -1351,6 +1371,7 @@ void loop() {
                     case STATE_OTA_CHECK: handleOtaTouch(tx, ty);              break;
                     case STATE_WIFI:      handleWifiTouch(tx, ty);              break;
                     case STATE_HELP:      handleHelpTouch(tx, ty);              break;
+                    case STATE_SD_FORMAT: handleSdFormatTouch(tx, ty);          break;
                     case STATE_OPDS_BROWSE:
                     case STATE_OPDS_DOWNLOAD: {
                         opds_store_handle_touch(tx, ty);
@@ -1372,22 +1393,26 @@ void loop() {
     {   // крок «малювання» з назвою екрана — щоб зависання показувало, що саме малювали
         static const char* drawStage[] = {"draw:boot", "draw:library", "draw:reader", "draw:wifi", "draw:menu",
                                           "draw:goto", "draw:toc", "draw:bookmarks", "draw:settings", "draw:ota",
-                                          "draw:opds", "draw:opds-dl", "draw:help"};
+                                          "draw:opds", "draw:opds-dl", "draw:help", "draw:sd-format"};
         int st = (int)appState;
-        wd_beat(st >= 0 && st < 13 ? drawStage[st] : "draw");
+        wd_beat(st >= 0 && st < 14 ? drawStage[st] : "draw");
     }
     // Картка не змонтувалась — у бібліотеці пробувати знову кожні 3 с; вдалося — пересканувати
     if (!library_sd_mounted() && appState == STATE_LIBRARY && (long)(millis() - _sdHoldUntil) >= 0) {
         static unsigned long lastSdTry = 0;
         if (millis() - lastSdTry > 3000) {
             wd_beat("sd-remount");
+            static SdStatus shown = SD_STATUS_NO_CARD;
             if (library_init(1)) {
                 Serial.println("SD card: змонтована повторно, сканую бібліотеку");
                 books = library_scan();
                 updateFilteredIndices();
                 libraryScroll = 0;
                 needsRedraw = true;
+            } else if (library_sd_status() != shown) {
+                needsRedraw = true;          // інша причина — інший напис (наприклад, з'явилась кнопка «Форматувати…»)
             }
+            shown = library_sd_status();
             lastSdTry = millis();
         }
     }
@@ -1406,6 +1431,7 @@ void loop() {
             case STATE_OTA_CHECK: drawOtaScreen();       break;
             case STATE_WIFI:      drawWifiScreen();      break;
             case STATE_HELP:      drawHelpScreen();      break;
+            case STATE_SD_FORMAT: ui_sdformat_draw(); needsRedraw = false; break;
             case STATE_OPDS_BROWSE:
             case STATE_OPDS_DOWNLOAD:
                 opds_store_draw();

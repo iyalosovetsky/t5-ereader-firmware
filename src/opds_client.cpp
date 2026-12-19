@@ -6,6 +6,7 @@
 #include <HTTPClient.h>
 #include <SD.h>
 #include <ArduinoJson.h>
+#include <Preferences.h>
 #include <tinyxml2.h>
 
 using namespace tinyxml2;
@@ -300,13 +301,33 @@ bool OpdsClient::downloadEpub(const String& url,
 
 // ─── Server config persistence ──────────────────────────────────────
 
-static const char* SERVERS_PATH = "/books/.opds_servers.json";
+static const char* SERVERS_PATH = "/books/.opds_servers.json";   // лише для перенесення зі старих версій
+
+// Каталоги з логінами й паролями — у пам'яті плати (NVS «net», ключ «opds»), не на картці.
+static bool serversJsonLoad(DynamicJsonDocument& doc) {
+    Preferences p;
+    if (p.begin("net", true)) {
+        String js = p.isKey("opds") ? p.getString("opds", "") : String();
+        p.end();
+        if (js.length() && deserializeJson(doc, js) == DeserializationError::Ok) return true;
+    }
+    File f = SD.open(SERVERS_PATH, FILE_READ);            // старі версії тримали це на картці
+    if (!f) return false;
+    DeserializationError err = deserializeJson(doc, f);
+    f.close();
+    if (err) {
+        Serial.printf("OPDS servers: parse error %s\n", err.c_str());
+        return false;
+    }
+    Serial.println("OPDS: каталоги перенесено з картки в пам'ять плати");
+    return true;
+}
 
 std::vector<OpdsServer> opds_load_servers() {
     std::vector<OpdsServer> servers;
 
-    File f = SD.open(SERVERS_PATH, FILE_READ);
-    if (!f) {
+    DynamicJsonDocument doc(2048);
+    if (!serversJsonLoad(doc)) {
         // Create defaults
         OpdsServer home;
         home.name = "Домашня бібліотека";
@@ -324,14 +345,7 @@ std::vector<OpdsServer> opds_load_servers() {
         return servers;
     }
 
-    DynamicJsonDocument doc(2048);
-    DeserializationError err = deserializeJson(doc, f);
-    f.close();
-    if (err) {
-        Serial.printf("OPDS servers: parse error %s\n", err.c_str());
-        return servers;
-    }
-
+    bool fromCard = SD.exists(SERVERS_PATH);
     JsonArray arr = doc.as<JsonArray>();
     for (JsonObject obj : arr) {
         OpdsServer s;
@@ -358,7 +372,7 @@ std::vector<OpdsServer> opds_load_servers() {
     home.isDefault = true;
     for (auto& sv : servers) sv.isDefault = false;
     servers.insert(servers.begin(), home);
-    if (changed || !homeFirst) opds_save_servers(servers);
+    if (changed || !homeFirst || fromCard) opds_save_servers(servers);
 
     Serial.printf("OPDS: loaded %d servers\n", servers.size());
     return servers;
@@ -376,10 +390,15 @@ void opds_save_servers(const std::vector<OpdsServer>& servers) {
         obj["isDefault"] = s.isDefault;
     }
 
-    File f = SD.open(SERVERS_PATH, FILE_WRITE);
-    if (f) {
-        serializeJson(doc, f);
-        f.close();
-        Serial.printf("OPDS: saved %d servers\n", servers.size());
+    String js;
+    serializeJson(doc, js);
+    Preferences p;
+    bool ok = p.begin("net", false) && p.putString("opds", js) == js.length();
+    p.end();
+    if (ok) {
+        Serial.printf("OPDS: saved %d servers (пам'ять плати)\n", servers.size());
+        if (SD.exists(SERVERS_PATH)) SD.remove(SERVERS_PATH);   // паролі не лишати на картці
+    } else {
+        Serial.println("OPDS: не вдалося зберегти каталоги в NVS");
     }
 }

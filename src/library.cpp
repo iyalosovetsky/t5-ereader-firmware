@@ -6,6 +6,9 @@
 #include "storage_utils.h"
 #include <SD.h>
 #include <SPI.h>
+#include "sd_diskio.h"
+#include "ff.h"
+#include <esp_heap_caps.h>
 #include <ArduinoJson.h>
 #include <algorithm>
 
@@ -30,8 +33,66 @@ static bool ensure_dir(const char* path, const char* label) {
 }
 
 static bool _sdMounted = false;
+static SdStatus _sdStatus = SD_STATUS_NO_CARD;
 bool library_sd_mounted() { return _sdMounted; }
+SdStatus library_sd_status() { return _sdMounted ? SD_STATUS_OK : _sdStatus; }
 void library_sd_unmount() { SD.end(); _sdMounted = false; }
+void library_sd_fake_status(SdStatus st) { _sdStatus = st; }
+
+// Що з карткою, якщо вона не монтується: немає / читається, але без FAT (нова, exFAT, зіпсована) / помилка.
+// Напряму через FatFs: SD.begin() причини не повертає.
+static SdStatus sdProbe(int* fresOut = nullptr) {
+    SD.end();
+    SPI.end();
+    SPI.begin(SD_SCLK, SD_MISO, SD_MOSI, SD_CS);
+    uint8_t pdrv = sdcard_init(SD_CS, &SPI, 1000000);
+    if (pdrv == 0xFF) return SD_STATUS_ERROR;
+    char drv[3] = {(char)('0' + pdrv), ':', 0};
+    FATFS* fs = (FATFS*)calloc(1, sizeof(FATFS));
+    FRESULT r = fs ? f_mount(fs, drv, 1) : FR_NOT_ENOUGH_CORE;
+    sdcard_type_t type = sdcard_type(pdrv);
+    f_mount(NULL, drv, 0);
+    free(fs);
+    sdcard_uninit(pdrv);
+    if (fresOut) *fresOut = (int)r;
+    Serial.printf("SD probe: f_mount=%d, card type %d\n", (int)r, (int)type);
+    if (r == FR_OK) return SD_STATUS_OK;
+    if (type == CARD_NONE || r == FR_NOT_READY) return SD_STATUS_NO_CARD;
+    if (r == FR_NO_FILESYSTEM) return SD_STATUS_NO_FS;
+    return SD_STATUS_ERROR;
+}
+
+// Відформатувати у FAT32 — лише якщо перевірка щойно підтвердила, що файлової системи немає:
+// картку з книжками (FAT читається) ця функція не чіпає ніколи.
+bool library_sd_format(String& err) {
+    if (_sdMounted) { err = "Картка працює — не форматую"; return false; }
+    int fres = 0;
+    SdStatus st = sdProbe(&fres);
+    if (st != SD_STATUS_NO_FS) {
+        _sdStatus = st;
+        err = st == SD_STATUS_OK ? "На картці є файлова система — не форматую"
+            : st == SD_STATUS_NO_CARD ? "Картку не знайдено" : "Картка не відповідає";
+        return false;
+    }
+    SPI.begin(SD_SCLK, SD_MISO, SD_MOSI, SD_CS);
+    uint8_t pdrv = sdcard_init(SD_CS, &SPI, 4000000);
+    if (pdrv == 0xFF) { err = "Немає вільного диска FatFs"; return false; }
+    char drv[3] = {(char)('0' + pdrv), ':', 0};
+    UINT workLen = 32 * 1024;                               // більший буфер — швидше
+    void* work = heap_caps_malloc(workLen, MALLOC_CAP_SPIRAM);
+    if (!work) { workLen = 4096; work = malloc(workLen); }
+    FRESULT r = FR_NOT_ENOUGH_CORE;
+    if (work) {                                             // f_mkfs сам ініціалізує диск, монтувати не треба
+        unsigned long t0 = millis();
+        r = f_mkfs(drv, FM_FAT32, 0, work, workLen);
+        if (r != FR_OK) r = f_mkfs(drv, FM_ANY, 0, work, workLen);
+        Serial.printf("SD format: f_mkfs=%d за %lu мс\n", (int)r, millis() - t0);
+        free(work);
+    }
+    sdcard_uninit(pdrv);
+    if (r != FR_OK) { err = String("Не вдалося (код ") + (int)r + ")"; return false; }
+    return true;
+}
 
 // Змонтувати картку. На холодному старті перша спроба інколи не вдається (2026-12-19: «Помилка SD-картки»
 // після кількох вмикань поспіль, а після перезапуску все читалось) — тож кілька спроб, остання на 1 МГц.
@@ -53,7 +114,10 @@ static bool sdMount(int attempts) {
 
 bool library_init(int attempts) {
     _sdMounted = sdMount(attempts);
-    if (!_sdMounted) return false;
+    if (!_sdMounted) {
+        _sdStatus = sdProbe();
+        return false;
+    }
 
     uint64_t cardSize = SD.cardSize() / (1024 * 1024);
     Serial.printf("SD card: %llu MB\n", cardSize);

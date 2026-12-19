@@ -25,9 +25,13 @@ enum LibraryFilter {
     FILTER_FINISHED,   // Progress at last chapter
 };
 
+enum SdStatus { SD_STATUS_OK, SD_STATUS_NO_CARD, SD_STATUS_NO_FS, SD_STATUS_ERROR };
 bool library_init(int attempts = 3);   // змонтувати SD і створити теки застосунку
 bool library_sd_mounted();
 void library_sd_unmount();              // консоль: імітація «картка відпала»
+SdStatus library_sd_status();           // чому не змонтувалась (після library_init)
+bool library_sd_format(String& err);    // FAT32, лише картка без файлової системи; стирає все
+void library_sd_fake_status(SdStatus st);   // консоль: показати екран для іншого стану
 std::vector<BookInfo> library_scan();
 void library_sort(std::vector<BookInfo>& books);
 std::vector<int> library_filter(const std::vector<BookInfo>& books,
