@@ -286,17 +286,14 @@ static void drawStore() {
         return;
     }
 
-    // Status message
-    if (_state.statusMsg.length() > 0) {
+    // Status message: порожній список — посередині; інакше — смужкою над нижньою панеллю, не поверх книжок
+    if (_state.statusMsg.length() > 0 && _state.entries.empty()) {
         int cy = H / 2 - 20;
         int sw = display_text_width(_state.statusMsg.c_str());
         display_draw_text((W - sw) / 2, cy, _state.statusMsg.c_str(), 4);
-
-        if (_state.entries.empty()) {
-            display_draw_hline(0, H - STORE_FOOTER_H, W, 8);
-            display_update_fast();
-            return;
-        }
+        display_draw_hline(0, H - STORE_FOOTER_H, W, 8);
+        display_update_fast();
+        return;
     }
 
     // Entry list
@@ -379,6 +376,14 @@ static void drawStore() {
         }
     }
 
+    if (_state.statusMsg.length() > 0 && !_state.entries.empty()) {
+        int by = H - STORE_FOOTER_H - 46;
+        display_draw_filled_rect(0, by, W, 44, 0);
+        String m = _state.statusMsg;
+        while (m.length() > 3 && display_text_width(m.c_str()) > W - 20) m = text_shorten(m);
+        int sw = display_text_width(m.c_str());
+        display_draw_text((W - sw) / 2, by + 31, m.c_str(), 15);
+    }
     display_update_fast();
 }
 
