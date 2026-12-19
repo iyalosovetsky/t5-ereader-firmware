@@ -301,7 +301,25 @@ void debug_print_resets() {
     d.end();
 }
 
+// Шлях книжки, відкритої востаннє: після повернення в бібліотеку її поступ («Продовжити», відсоток,
+// порядок «Нещодавні») перечитується з SD — список у пам'яті інакше лишався з моменту сканування.
+static String _lastReaderBook;
+
+static void refreshClosedBook() {
+    if (_lastReaderBook.length() == 0 || reader.getFilepath().length() > 0) return;
+    for (auto& b : books) {
+        if (b.filepath == _lastReaderBook) {
+            library_load_progress(b);
+            library_sort(books);
+            updateFilteredIndices();
+            break;
+        }
+    }
+    _lastReaderBook = "";
+}
+
 static void drawLibraryScreen() {
+    refreshClosedBook();
     ui_library_draw(books, libraryScroll, (int)libraryFilter, filteredIndices, firstLibraryDraw);
     if (_bootWarning.length()) {          // смужка над нижніми кнопками, один раз після збою
         int y = H - FOOTER_HEIGHT - 44;
@@ -1340,6 +1358,8 @@ void loop() {
         int st = (int)appState;
         wd_beat(st >= 0 && st < 13 ? drawStage[st] : "draw");
     }
+    if (appState == STATE_READER && reader.getFilepath() != _lastReaderBook)
+        _lastReaderBook = reader.getFilepath();
     // Redraw if needed
     if (needsRedraw) {
         switch (appState) {

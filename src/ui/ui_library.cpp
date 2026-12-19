@@ -91,61 +91,57 @@ static void drawHeader(const char* title, bool showBattery = true) {
     display_draw_hline(0, HEADER_HEIGHT, W, 0);
 }
 
-static void drawPosterNoCoverTile(const BookInfo& book, int x, int y, int w, int h) {
+// Плитка без обкладинки: смужка «КНИЖКА», назва посередині, унизу автор (або ім'я файлу,
+// якщо автора немає) і відсоток прочитаного. Усе вкладається в ширину плитки за пікселями.
+static String fitWidth(String t, int maxW) {
+    while (t.length() > 3 && display_text_width(t.c_str()) > maxW) t = text_shorten(t);
+    return t;
+}
+
+static void drawPosterTextTile(const BookInfo& book, int x, int y, int w, int h) {
     display_draw_filled_rect(x, y, w, h, 15);
     display_draw_rect(x, y, w, h, 8);
 
-    display_draw_filled_rect(x + 10, y + 10, w - 20, 20, 13);
+    display_set_font_size(1);
+    display_draw_filled_rect(x + 10, y + 10, w - 20, 32, 13);
     const char* band = "КНИЖКА";
-    int bandW = display_text_width(band);
-    display_draw_text(x + (w - bandW) / 2, y + 24, band, 6);
+    display_draw_text(x + (w - display_text_width(band)) / 2, y + 34, band, 6);
 
-    std::vector<String> titleLines;
-    wrapPosterTitle(book.title, w - 24, 4, titleLines);
-
-    int titleBlockTop = y + 62;
-    int lineStep = FONT_H - 6;
-    int availH = h - 110;
-    int totalHeight = (int)titleLines.size() * lineStep;
-    int ty = titleBlockTop + max(0, (availH - totalHeight) / 2);
-    for (const auto& line : titleLines) {
-        int lw = display_text_width(line.c_str());
-        display_draw_text(x + (w - lw) / 2, ty, line.c_str(), 0);
-        ty += lineStep;
+    // низ плитки: рядок автора й рядок відсотка
+    String bottom = book.author;
+    if (bottom.length() == 0) {
+        bottom = book.filepath;
+        int ls = bottom.lastIndexOf('/');
+        if (ls >= 0) bottom = bottom.substring(ls + 1);
     }
-
-    String info = book.filepath;
-    int ls = info.lastIndexOf('/');
-    if (ls >= 0) info = info.substring(ls + 1);
-    if (info.length() > 32) info = info.substring(0, 29) + "...";
-    int infoW = display_text_width(info.c_str());
-    display_draw_text(x + (w - infoW) / 2, y + h - 38, info.c_str(), 8);
-
-    if (book.author.length() > 0) {
-        String author = book.author;
-        while (author.length() > 3 && display_text_width(author.c_str()) > w - 24) {
-            author = text_shorten(author);
-        }
-        int authorW = display_text_width(author.c_str());
-        display_draw_text(x + (w - authorW) / 2, y + h - 68, author.c_str(), 8);
-    }
-
+    bottom = fitWidth(bottom, w - 24);
+    const int bottomY = y + h - 46;
+    display_draw_text(x + (w - display_text_width(bottom.c_str())) / 2, bottomY, bottom.c_str(), 6);
     if (book.hasProgress && book.totalChapters > 0) {
         int pct = (book.progressChapter * 100) / max(1, book.totalChapters);
         if (pct > 100) pct = 100;
         char pctStr[10];
         snprintf(pctStr, sizeof(pctStr), "%d%%", pct);
-        display_draw_text(x + 14, y + h - 18, pctStr, 4);
+        display_draw_text(x + 14, y + h - 14, pctStr, 4);
     }
 
-    if (book.author.length() > 0) {
-        String author = book.author;
-        while (author.length() > 3 && display_text_width(author.c_str()) > w - 30) {
-            author = text_shorten(author);
-        }
-        int authorW = display_text_width(author.c_str());
-        display_draw_text(x + (w - authorW) / 2, y + h - 48, author.c_str(), 8);
+    // назва — посередині між смужкою й автором
+    display_set_font_size(2);
+    std::vector<String> titleLines;
+    wrapPosterTitle(book.title, w - 24, 3, titleLines);
+    const int lineStep = 40;
+    const int areaTop = y + 50, areaBottom = bottomY - 34;
+    int total = (int)titleLines.size() * lineStep;
+    int ty = areaTop + max(0, (areaBottom - areaTop - total) / 2) + 30;   // +30 — від верху рядка до базової лінії
+    for (const auto& line : titleLines) {
+        String l = fitWidth(line, w - 24);
+        display_draw_text(x + (w - display_text_width(l.c_str())) / 2, ty, l.c_str(), 0);
+        ty += lineStep;
     }
+}
+
+static void drawPosterNoCoverTile(const BookInfo& book, int x, int y, int w, int h) {
+    drawPosterTextTile(book, x, y, w, h);
 }
 
 static void drawDefaultPoster(BookInfo& book, int x, int y, int w, int h) {
@@ -168,35 +164,7 @@ static void drawDefaultPoster(BookInfo& book, int x, int y, int w, int h) {
         return;
     }
 
-    display_draw_filled_rect(x, y, w, h, 15);
-    display_draw_rect(x, y, w, h, 8);
-    display_draw_filled_rect(x + 10, y + 10, w - 20, 26, 13);
-
-    const char* band = "КНИЖКА";
-    int bandW = display_text_width(band);
-    display_draw_text(x + (w - bandW) / 2, y + 32, band, 6);
-
-    std::vector<String> titleLines;
-    wrapPosterTitle(book.title, w - 30, 3, titleLines);
-
-    int titleBlockTop = y + 70;
-    int lineStep = FONT_H - 6;
-    int availH = h - 110;
-    int totalHeight = (int)titleLines.size() * lineStep;
-    int ty = titleBlockTop + max(0, (availH - totalHeight) / 2);
-    for (const auto& line : titleLines) {
-        int lw = display_text_width(line.c_str());
-        display_draw_text(x + (w - lw) / 2, ty, line.c_str(), 0);
-        ty += lineStep;
-    }
-
-    if (book.hasProgress && book.totalChapters > 0) {
-        int pct = (book.progressChapter * 100) / max(1, book.totalChapters);
-        if (pct > 100) pct = 100;
-        char pctStr[10];
-        snprintf(pctStr, sizeof(pctStr), "%d%%", pct);
-        display_draw_text(x + 14, y + h - 18, pctStr, 4);
-    }
+    drawPosterTextTile(book, x, y, w, h);
 }
 
 static void drawFilterTabs(int activeFilter) {

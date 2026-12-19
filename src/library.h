@@ -32,4 +32,5 @@ std::vector<int> library_filter(const std::vector<BookInfo>& books,
                                  LibraryFilter filter);
 
 // Returns index of the most-recently-read book (with progress), or -1
+bool library_load_progress(BookInfo& book);   // перечитати поступ однієї книжки з SD
 int library_find_current_book(const std::vector<BookInfo>& books);

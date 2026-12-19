@@ -187,6 +187,29 @@ static void scanDir(File& dir, const char* path,
     }
 }
 
+// Прочитати збережений поступ однієї книжки (/books/.progress/<файл>.json).
+bool library_load_progress(BookInfo& book) {
+    String name = book.filepath;
+    int ls = name.lastIndexOf('/');
+    if (ls >= 0) name = name.substring(ls + 1);
+    String progPath = String(PROGRESS_DIR) + "/" + name + ".json";
+
+    File pf = SD.open(progPath, FILE_READ);
+    if (!pf) return false;
+    bool ok = false;
+    DynamicJsonDocument doc(4096);   // закладки й цитата синхронізації не влазили в 512 — книжка ставала «новою»
+    if (deserializeJson(doc, pf) == DeserializationError::Ok) {
+        book.progressChapter = doc["chapter"] | 0;
+        book.progressPage = doc["page"] | 0;
+        book.totalChapters = doc["total_chapters"] | book.totalChapters;
+        book.hasProgress = true;
+        book.lastReadOrder = doc["last_read"] | (uint32_t)0;
+        ok = true;
+    }
+    pf.close();
+    return ok;
+}
+
 std::vector<BookInfo> library_scan() {
     std::vector<BookInfo> books;
     if (!_mounted) return books;
@@ -270,25 +293,7 @@ std::vector<BookInfo> library_scan() {
     saveCache(newCache);
 
     // Load saved reading progress for each book
-    for (auto& book : books) {
-        String name = book.filepath;
-        int ls = name.lastIndexOf('/');
-        if (ls >= 0) name = name.substring(ls + 1);
-        String progPath = String(PROGRESS_DIR) + "/" + name + ".json";
-
-        File pf = SD.open(progPath, FILE_READ);
-        if (pf) {
-            DynamicJsonDocument doc(4096);   // закладки й цитата синхронізації не влазили в 512 — книжка ставала «новою»
-            if (deserializeJson(doc, pf) == DeserializationError::Ok) {
-                book.progressChapter = doc["chapter"] | 0;
-                book.progressPage = doc["page"] | 0;
-                book.totalChapters = doc["total_chapters"] | book.totalChapters;
-                book.hasProgress = true;
-                book.lastReadOrder = doc["last_read"] | (uint32_t)0;
-            }
-            pf.close();
-        }
-    }
+    for (auto& book : books) library_load_progress(book);
 
     // Одна книжка — один запис: та сама назва й автор (без регістру й розділових знаків) у різних файлах
     // (давня копія й завантажена з домашньої бібліотеки «<id> Назва.epub»). Лишається з номером Calibre
