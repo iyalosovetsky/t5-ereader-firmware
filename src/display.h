@@ -32,4 +32,7 @@ void display_set_font_size(int sizeLevel);        // 0-6: XS,S,M,ML,L,XL,XXL (le
 void display_set_font(int sizeLevel, bool serif);  // 0-6 size level, serif/sans toggle
 void display_push_font();             // зберегти поточний шрифт (індикатор поверх верстки)
 void display_pop_font();              // повернути збережений
-void display_power_off();             // ensure EPD power rail is off
+void display_power_off();
+// Кнопка BOOT (GPIO0 = CFG_STR панелі): читати лише між оновленнями екрана
+void display_boot_button_init();
+bool display_boot_button_pressed();             // ensure EPD power rail is off

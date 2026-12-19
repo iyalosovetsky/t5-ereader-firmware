@@ -63,7 +63,7 @@ static unsigned long touchDownTime = 0;
 static bool touchHandled = false;
 static const unsigned long LONG_PRESS_MS = 800;
 
-// ─── Top button (GPIO 21): single=next, double=prev, long=sleep ────
+// ─── Top button (GPIO 21): single=prev, double=next, long=sleep; BOOT (GPIO0): next ────
 static unsigned long btnDownTime = 0;
 static bool btnWasPressed = false;
 static unsigned long lastBtnReleaseTime = 0;
@@ -772,9 +772,10 @@ void setup() {
     // Top button is sleep / wake; middle button is for page turns.
     // Both are active LOW.
     pinMode(BUTTON_PIN, INPUT_PULLUP);
-    // Корпус V6: BOOT (GPIO0) — друга звичайна кнопка поруч, «попередня сторінка». Strapping-пін: тримати
-    // під час скидання — режим прошивки; пробудження з глибокого сну лишається лише на GPIO21 (ext1).
-    pinMode(PAGE_BUTTON_PIN, INPUT_PULLUP);
+    // Корпус V6: BOOT (GPIO0) — друга кнопка поруч, «наступна сторінка». GPIO0 — ще й CFG_STR панелі:
+    // читається через display_boot_button_pressed(). Strapping-пін: тримати під час скидання — режим
+    // прошивки; пробудження з глибокого сну лишається лише на GPIO21 (ext1).
+    display_boot_button_init();
 
     // Set wake cooldown if waking from sleep
     if (wakingFromSleep) {
@@ -1025,6 +1026,58 @@ void debug_dump_page() {
     for (const auto& l : lines) { Serial.print("|"); Serial.print(l); Serial.println("|"); }
 }
 
+// Каталог: «__BACK__» від дотику до «< Назад» (чи довгого BOOT) — у бібліотеку, оновивши її
+static void opdsAfterTouch() {
+    OpdsStoreState& os = opds_store_state();
+    if (os.statusMsg == "__BACK__") {
+        os.statusMsg = "";
+        if (opds_store_needs_library_refresh()) {
+            books = library_scan();
+            updateFilteredIndices();   // інакше нові книжки не видно до перезапуску
+            cover_cache_clear();
+            opds_store_clear_refresh_flag();
+        }
+        appState = STATE_LIBRARY;
+    }
+    needsRedraw = true;
+}
+
+// Довге натискання BOOT — «Esc»: на рівень вище
+static void escapeLevel() {
+    lastActivity = millis();
+    Serial.printf("BOOT long — вихід на рівень вище (state=%d)\n", (int)appState);
+    switch (appState) {
+        case STATE_READER:                       // книжка → бібліотека (як «Бібліотека» в меню)
+            reader.saveProgress();
+            reader.closeBook();
+            appState = STATE_LIBRARY;
+            needsRedraw = true;
+            break;
+        case STATE_MENU: case STATE_GOTO: case STATE_TOC: case STATE_BOOKMARKS:
+            appState = STATE_READER;             // меню, зміст, закладки → назад у книжку
+            readerRefresh.fastRefresh = false;
+            needsRedraw = true;
+            break;
+        case STATE_SETTINGS:                     // як «[ Назад ]»: у книжку, якщо відкрита, інакше в бібліотеку
+            handleSettingsTouch(W / 2, H - 20);
+            break;
+        case STATE_WIFI:
+            handleWifiTouch(W / 2, H - 20);
+            break;
+        case STATE_OTA_CHECK:
+            handleOtaTouch(W / 2, H - 20);
+            break;
+        case STATE_OPDS_BROWSE: {                // каталог: на рівень вище, з кореня — у бібліотеку
+            OpdsStoreState& os = opds_store_state();
+            if (!os.navStack.empty()) opds_store_handle_touch(10, H - 10);   // «< Назад» унизу
+            else os.statusMsg = "__BACK__";
+            opdsAfterTouch();
+            break;
+        }
+        default: break;
+    }
+}
+
 void loop() {
     wd_beat("console");
     debug_console_poll((int)appState);
@@ -1089,34 +1142,43 @@ void loop() {
         lastBtnReleaseTime = millis() - DOUBLE_PRESS_WINDOW_MS;
     }
 
-    // BOOT (GPIO0): коротке натискання — попередня сторінка (довге ігноруємо)
+    // Портретно BOOT (GPIO0) — нижня кнопка: коротке — наступна сторінка (довге ігноруємо).
+    // IO21 — верхня: коротке — попередня, подвійне — наступна, довге — сон.
     {
         static bool bootWas = false;
         static unsigned long bootDown = 0;
-        bool bootPressed = (digitalRead(PAGE_BUTTON_PIN) == LOW);
+        static bool bootLongDone = false;
+        bool bootPressed = display_boot_button_pressed();
         if (bootPressed && !bootWas) {
             bootDown = millis();
+            bootLongDone = false;
             lastTouchOrButtonTime = millis();
+        } else if (bootPressed && bootWas && !bootLongDone && millis() - bootDown >= BUTTON_POWER_MS) {
+            bootLongDone = true;                 // довге — одразу, ще поки тримають
+            escapeLevel();
         } else if (!bootPressed && bootWas) {
             unsigned long held = millis() - bootDown;
-            if (held >= BUTTON_DEBOUNCE_MS && held < BUTTON_POWER_MS && millis() >= wakeCooldownEnd) {
-                Serial.println("BOOT button — previous page");
-                buttonPageBackward();
+            if (!bootLongDone && held >= BUTTON_DEBOUNCE_MS && held < BUTTON_POWER_MS && millis() >= wakeCooldownEnd) {
+                Serial.println("BOOT button — next page");
+                buttonPageForward();
             }
         }
         bootWas = bootPressed;
-        if (int vb = debug_console_take_boot()) { while (vb--) buttonPageBackward(); }
+        if (int vb = debug_console_take_boot()) {
+            if (vb < 0) escapeLevel();           // консоль: boot -1 — довге натискання
+            else while (vb--) buttonPageForward();
+        }
     }
 
     // Resolve single vs double press after the window expires
     if (btnPressCount > 0 && !btnPressed &&
         (millis() - lastBtnReleaseTime >= DOUBLE_PRESS_WINDOW_MS)) {
         if (btnPressCount >= 2) {
-            Serial.println("Top button double-press — previous page");
-            buttonPageBackward();
-        } else {
-            Serial.println("Top button single-press — next page");
+            Serial.println("Top button double-press — next page");
             buttonPageForward();
+        } else {
+            Serial.println("Top button single-press — previous page");
+            buttonPageBackward();
         }
         btnPressCount = 0;
     }
@@ -1224,18 +1286,7 @@ void loop() {
                     case STATE_OPDS_BROWSE:
                     case STATE_OPDS_DOWNLOAD: {
                         opds_store_handle_touch(tx, ty);
-                        OpdsStoreState& os = opds_store_state();
-                        if (os.statusMsg == "__BACK__") {
-                            os.statusMsg = "";
-                            if (opds_store_needs_library_refresh()) {
-                                books = library_scan();
-                                updateFilteredIndices();   // інакше нові книжки не видно до перезапуску
-                                cover_cache_clear();
-                                opds_store_clear_refresh_flag();
-                            }
-                            appState = STATE_LIBRARY;
-                        }
-                        needsRedraw = true;
+                        opdsAfterTouch();
                         break;
                     }
                     default: break;

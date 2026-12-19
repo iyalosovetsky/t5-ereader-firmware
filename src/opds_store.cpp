@@ -181,6 +181,7 @@ static void fetchCurrentCatalog() {
 // ─── Drawing ────────────────────────────────────────────────────────
 
 static void drawStore() {
+    wd_beat("store:begin");
     display_set_font_size(2);
     display_fill_screen(15);
 
@@ -337,7 +338,9 @@ static void drawStore() {
         if (e.isNavigation) {
             display_draw_text(W - MARGIN - display_text_width(">"), y + FONT_H - 12, ">", 3);
         } else {
+            wd_beat("store:onDevice");
             bool onDevice = bookOnDevice(e.title, e.author);
+            wd_beat("store:entry");
             const char* btn = onDevice ? "Є" : "[ ВЗЯТИ ]";
             int btnTw = display_text_width(btn);
             display_draw_text(W - MARGIN - btnTw, y + FONT_H - 12, btn, onDevice ? 8 : 3);
@@ -384,7 +387,9 @@ static void drawStore() {
         int sw = display_text_width(m.c_str());
         display_draw_text((W - sw) / 2, by + 31, m.c_str(), 15);
     }
+    wd_beat("store:update");
     display_update_fast();
+    wd_beat("store:done");
 }
 
 void opds_store_draw() {

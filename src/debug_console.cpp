@@ -4,6 +4,8 @@
 #include "touch.h"
 #include "config.h"
 #include <SD.h>
+#include <soc/io_mux_reg.h>
+#include <soc/gpio_struct.h>
 #include "epub.h"
 #include <esp_rom_crc.h>
 #include <esp_heap_caps.h>
@@ -39,7 +41,7 @@ static void cmd(const String& c, int appState) {
         touch_inject(x, y, 80); Serial.println("OK");
     } else if ((n = sscanf(c.c_str(), "hold %d %d %d", &x, &y, &ms)) >= 2) {
         touch_inject(x, y, n == 3 ? ms : 900); Serial.println("OK");
-    } else if (c.startsWith("boot")) {           // boot [N] — N натискань кнопки BOOT (попередня сторінка)
+    } else if (c.startsWith("boot")) {           // boot [N] — N натискань кнопки BOOT (наступна сторінка)
         _boot = c.length() > 5 ? c.substring(5).toInt() : 1; Serial.println("OK");
     } else if (c.startsWith("btn")) {
         _btn = c.length() > 4 ? c.substring(4).toInt() : 1; Serial.println("OK");
@@ -121,6 +123,13 @@ static void cmd(const String& c, int appState) {
         for (;;) delay(1000);
     } else if (c.startsWith("open ")) {           // open <шлях> — відкрити книжку (і схованого дубліката)
         debug_open(c.substring(5));
+    } else if (c == "gpio0") {                  // як налаштовано GPIO0 (CFG_STR панелі + кнопка BOOT)
+        uint32_t mux = REG_READ(IO_MUX_GPIO0_REG);
+        Serial.printf("GPIO0 out_sel=%u oen_sel=%u oen_inv=%u enable=%u out=%u in=%u mux=0x%08x mcu_sel=%u ie=%u pu=%u\n",
+                      (unsigned)GPIO.func_out_sel_cfg[0].func_sel, (unsigned)GPIO.func_out_sel_cfg[0].oen_sel,
+                      (unsigned)GPIO.func_out_sel_cfg[0].oen_inv_sel, (unsigned)(GPIO.enable & 1), (unsigned)(GPIO.out & 1),
+                      (unsigned)(GPIO.in & 1), (unsigned)mux, (unsigned)((mux >> MCU_SEL_S) & 7),
+                      (unsigned)((mux & FUN_IE) ? 1 : 0), (unsigned)((mux & FUN_PU) ? 1 : 0));
     } else if (c == "resets") {
         debug_print_resets();
         Serial.println("END");

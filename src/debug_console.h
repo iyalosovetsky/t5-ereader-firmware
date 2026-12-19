@@ -3,8 +3,8 @@
 //   shot          → "SHOT 540 960 259200\n" + raw portrait framebuffer + "\nEND\n"
 //   tap X Y       → touch at portrait X,Y (80 ms)
 //   hold X Y [MS] → long touch (default 900 ms)
-//   btn [N]       → N presses of the top button: 1 = next page, 2 = previous page
-//   boot [N]      → N presses of BOOT (GPIO0): previous page
+//   btn [N]       → N presses of the top button (IO21): 1 = previous page, 2 = next page
+//   boot [N]      → N presses of BOOT (GPIO0): next page; boot -1 — long press (Esc, level up)
 //   state         → "STATE <n>"
 void debug_console_poll(int appState);
 // Із довгої операції (відкриття книжки): лише shot/state/heap, решта — BUSY

@@ -2,6 +2,8 @@
 #include "config.h"
 #include "epd_driver.h"
 #include <driver/gpio.h>
+#include <soc/io_mux_reg.h>
+#include <soc/gpio_struct.h>
 #include "debug_trace.h"
 #include <esp_heap_caps.h>
 #include <soc/soc_memory_types.h>
@@ -27,16 +29,23 @@
 
 
 // ─── GPIO0: строб регістра конфігурації e-paper (CFG_STR) і водночас кнопка BOOT ───
-// Драйвер тримає CFG_STR виходом; корпус V6 робить BOOT другою кнопкою (попередня сторінка). Тож
-// GPIO0 — вихід HIGH лише на час роботи з панеллю, а в простої — вхід з підтяжкою (той самий рівень
-// HIGH для регістра; натискання лише вдруге защіпає ту саму конфігурацію).
-static void epdBusBegin() {
-    gpio_set_level(GPIO_NUM_0, 1);
-    gpio_set_direction(GPIO_NUM_0, GPIO_MODE_OUTPUT);
+// Драйвер тримає CFG_STR виходом HIGH. Перемикати напрям через gpio_set_direction не можна: це скидає
+// маршрутизацію виводу, і панель переставала оновлюватись (2026-12-19). Тож кнопку читаємо так: на
+// кілька мікросекунд знімаємо лише дозвіл виходу (регістр GPIO.enable), читаємо вхід, повертаємо —
+// і тільки між оновленнями екрана (цикл однопотоковий, оновлення блокують його).
+void display_boot_button_init() {
+    PIN_INPUT_ENABLE(IO_MUX_GPIO0_REG);   // лише біти пада: вхід і підтяжка (маршрут виходу не чіпаємо)
+    REG_SET_BIT(IO_MUX_GPIO0_REG, FUN_PU);
 }
-static void epdBusEnd() {
-    gpio_set_direction(GPIO_NUM_0, GPIO_MODE_INPUT);
-    gpio_pullup_en(GPIO_NUM_0);
+
+bool display_boot_button_pressed() {
+    // драйвер панелі скидає вхід пада (FUN_IE) — вмикаємо щоразу (лише біт пада)
+    REG_SET_BIT(IO_MUX_GPIO0_REG, FUN_IE | FUN_PU);
+    GPIO.enable_w1tc = BIT0;         // вихід CFG_STR — тимчасово вимкнено (рівень і маршрут лишаються)
+    delayMicroseconds(10);
+    bool low = (GPIO.in & BIT0) == 0;
+    GPIO.enable_w1ts = BIT0;         // знову драйвер тримає HIGH
+    return low;
 }
 
 // Portrait framebuffer: 540 wide × 960 tall, 4bpp packed
@@ -249,7 +258,6 @@ static void draw_glyph(int* cursor_x, int cursor_y, uint32_t cp, uint8_t fg) {
 void display_init() {
     epd_init();
     epd_poweroff();
-    epdBusEnd();
     // whine mitigation removed — see comment at top of file
 
     _pfb = (uint8_t*)ps_calloc(PORTRAIT_W * PORTRAIT_H / 2, 1);
@@ -267,11 +275,9 @@ void display_init() {
 void display_clear() {
     memset(_pfb, 0xFF, PORTRAIT_W * PORTRAIT_H / 2);
 
-    epdBusBegin();
     epd_poweron();
     epd_clear();
     epd_poweroff_all();
-    epdBusEnd();
 
     _partialCount = 0;
 }
@@ -436,12 +442,10 @@ void display_update() {
     Serial.printf("Rotation: %lums\n", t1 - t0);
 
 
-    epdBusBegin();
     epd_poweron();
     epd_clear_area_cycles(epd_full_screen(), 6, 50);
     epd_draw_grayscale_image(epd_full_screen(), _lfb);
     epd_poweroff_all();  // zero all control bits — fully silences TPS65185 oscillator
-    epdBusEnd();
 
     _partialCount = 0;
 }
@@ -456,12 +460,10 @@ void display_update_sleep() {
     unsigned long t1 = millis();
     Serial.printf("Sleep rotation: %lums\n", t1 - t0);
 
-    epdBusBegin();
     epd_poweron();
     epd_clear_area_cycles(epd_full_screen(), 6, 50);
     epd_draw_grayscale_image(epd_full_screen(), _lfb);
     epd_poweroff_all();  // zero all control bits for clean power state
-    epdBusEnd();
 
     _partialCount = 0;
 }
@@ -476,12 +478,10 @@ void display_update_medium() {
     Serial.printf("Rotation: %lums\n", t1 - t0);
 
 
-    epdBusBegin();
     epd_poweron();
     epd_clear_area_cycles(epd_full_screen(), 2, 50);
     epd_draw_grayscale_image(epd_full_screen(), _lfb);
     epd_poweroff_all();  // zero all control bits — fully silences TPS65185 oscillator
-    epdBusEnd();
 
     _partialCount = 0;
 }
@@ -496,12 +496,10 @@ void display_update_fast() {
     Serial.printf("Rotation: %lums\n", t1 - t0);
 
 
-    epdBusBegin();
     epd_poweron();
     epd_clear_area_cycles(epd_full_screen(), 1, 40);
     epd_draw_grayscale_image(epd_full_screen(), _lfb);
     epd_poweroff_all();  // zero all control bits — fully silences TPS65185 oscillator
-    epdBusEnd();
 
     _partialCount = 0;
 }
@@ -575,12 +573,10 @@ void display_update_reader_body(int x, int y, int w, int h, bool strongCleanup) 
         return;
     }
 
-    epdBusBegin();
     epd_poweron();
     epd_clear_area_cycles(area, strongCleanup ? 2 : 1, strongCleanup ? 40 : 30);
     epd_draw_grayscale_image(area, region);
     epd_poweroff_all();
-    epdBusEnd();
 
     free(region);
     _partialCount = 0;
@@ -592,11 +588,9 @@ void display_update_area_add(int x, int y, int w, int h) {
     Rect_t area;
     uint8_t* region = rotatePortraitRegion(x, y, w, h, area);
     if (!region || area.width <= 0 || area.height <= 0) { if (region) free(region); return; }
-    epdBusBegin();
     epd_poweron();
     epd_draw_grayscale_image(area, region);
     epd_poweroff_all();
-    epdBusEnd();
     free(region);
 }
 
@@ -607,11 +601,9 @@ void display_update_partial() {
     rotatePortraitToLandscape();
 
 
-    epdBusBegin();
     epd_poweron();
     epd_draw_grayscale_image(epd_full_screen(), _lfb);
     epd_poweroff_all();
-    epdBusEnd();
 
     _partialCount++;
 }
@@ -673,7 +665,5 @@ void display_set_font(int sizeLevel, bool serif) {
 }
 
 void display_power_off() {
-    epdBusBegin();
     epd_poweroff_all();  // zero all control bits for full TPS65185 standby
-    epdBusEnd();
 }
