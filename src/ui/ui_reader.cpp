@@ -526,6 +526,23 @@ AppState ui_reader_goto_touch(int x, int y, BookReader& reader,
 // TOC screen
 // ═══════════════════════════════════════════════════════════════════
 
+// Пункт змісту, у якому зараз читаємо: останній, що починається не пізніше поточного розділу
+// (розділ-файл буває без власного пункту — тоді це пункт частини, до якої він належить)
+static int tocCurrentEntry(BookReader& reader) {
+    int cur = reader.getCurrentChapter(), best = -1, bestCh = -1;
+    for (int i = 0; i < reader.getTocCount(); i++) {
+        int ch = reader.getTocChapterIndex(i);
+        if (ch >= 0 && ch <= cur && ch >= bestCh) { best = i; bestCh = ch; }
+    }
+    return best;
+}
+
+void ui_reader_toc_open(BookReader& reader, int& tocScroll) {
+    int maxVisible = (H - (HEADER_HEIGHT + MARGIN_Y) - FOOTER_HEIGHT - MARGIN_Y) / MENU_ITEM_H;
+    int cur = tocCurrentEntry(reader);
+    tocScroll = (cur > 0 && maxVisible > 0) ? (cur / maxVisible) * maxVisible : 0;
+}
+
 void ui_reader_toc_draw(BookReader& reader, int& tocScroll) {
     display_fill_screen(15);
     drawHeader("Зміст", true);
@@ -533,12 +550,12 @@ void ui_reader_toc_draw(BookReader& reader, int& tocScroll) {
     int y = HEADER_HEIGHT + MARGIN_Y;
     int totalEntries = reader.getTocCount();
     int maxVisible = (H - y - FOOTER_HEIGHT - MARGIN_Y) / MENU_ITEM_H;
-    int currentCh = reader.getCurrentChapter();
+    int currentEntry = tocCurrentEntry(reader);
 
     for (int i = tocScroll; i < totalEntries && i < tocScroll + maxVisible; i++) {
         int tocChapter = reader.getTocChapterIndex(i);
         // Highlight current chapter
-        if (tocChapter == currentCh) {
+        if (i == currentEntry) {
             display_draw_filled_rect(0, y - 8, W, MENU_ITEM_H, 14);
             display_draw_text(MARGIN_X, y + FONT_H - 8, ">", 0);
         }
@@ -575,7 +592,7 @@ void ui_reader_toc_draw(BookReader& reader, int& tocScroll) {
 
         char label[160];
         snprintf(label, sizeof(label), "%s%s", prefix, chTitle.c_str());
-        display_draw_text(MARGIN_X + 30, y + FONT_H - 8, label, (tocChapter == currentCh) ? 0 : 3);
+        display_draw_text(MARGIN_X + 30, y + FONT_H - 8, label, (i == currentEntry) ? 0 : 3);
 
         display_draw_hline(MARGIN_X, y + MENU_ITEM_H - 4, W - MARGIN_X * 2, 13);
         y += MENU_ITEM_H;

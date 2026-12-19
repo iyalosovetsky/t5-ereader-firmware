@@ -587,7 +587,7 @@ static void handleReaderTouch(int x, int y, bool isLongPress) {
 
 static void handleMenuTouch(int x, int y) {
     AppState newState = ui_reader_menu_touch(x, y, reader, readerRefresh);
-    if (newState == STATE_TOC) tocScroll = 0;
+    if (newState == STATE_TOC) ui_reader_toc_open(reader, tocScroll);
     if (newState == STATE_BOOKMARKS) bmScroll = 0;
     if (newState == STATE_HELP) ui_help_open(STATE_MENU);
     appState = newState;

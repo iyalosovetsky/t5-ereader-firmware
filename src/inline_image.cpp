@@ -14,7 +14,9 @@ struct Raw4Ctx {
     int srcW = 0, srcH = 0;
     int dstW = 0, dstH = 0;
     File* out = nullptr;
-    uint8_t* pixels = nullptr;
+    uint8_t* pixels = nullptr;          // готовий raw4: 0..15 на піксель
+    uint32_t* sum = nullptr;            // зменшення з усередненням: сума gray8 джерельних пікселів…
+    uint16_t* cnt = nullptr;            // …і їхня кількість на кожен піксель результату
     uint16_t* pngLineBuf = nullptr;
     uint32_t deadlineMs = 0;
     uint32_t lastYieldMs = 0;
@@ -24,6 +26,20 @@ struct Raw4Ctx {
 static Raw4Ctx* g_raw4_ctx = nullptr;
 static PNG* g_png_active = nullptr;
 
+void wd_beat(const char* stage);   // main.cpp — програмний сторожовий таймер
+
+// Великі об'єкти декодерів (PNG ~45 КБ, JPEGDEC ~20 КБ) — у PSRAM: внутрішньої пам'яті під час читання
+// лишається ~35 КБ, і new у ній або не вдається, або забирає її в SD і Wi-Fi.
+template <typename T> static T* psNew() {
+    void* m = ps_malloc(sizeof(T));
+    return m ? new (m) T() : nullptr;
+}
+template <typename T> static void psDelete(T* p) {
+    if (!p) return;
+    p->~T();
+    free(p);
+}
+
 static bool inline_image_maybe_abort_decode() {
     if (!g_raw4_ctx) return false;
     uint32_t now = millis();
@@ -32,19 +48,25 @@ static bool inline_image_maybe_abort_decode() {
         return true;
     }
     if (now - g_raw4_ctx->lastYieldMs >= 16) {
+        wd_beat("inline_image:decode");
         yield();
         g_raw4_ctx->lastYieldMs = now;
     }
     return false;
 }
 
-static void raw4_accumulate(int sx, int sy, uint8_t gray4) {
+// Кожен джерельний піксель додається до того пікселя результату, на який падає: зменшення — середнє
+// всіх (тонкі лінії мап і дрібні підписи сіріють, а не зникають чи рвуться, як при вибірці одного пікселя)
+static void raw4_accumulate(int sx, int sy, uint8_t gray8) {
     Raw4Ctx* ctx = g_raw4_ctx;
-    if (!ctx || !ctx->pixels || ctx->srcW <= 0 || ctx->srcH <= 0) return;
-    int dx = (sx * ctx->dstW) / ctx->srcW;
-    int dy = (sy * ctx->dstH) / ctx->srcH;
-    if (dx < 0 || dy < 0 || dx >= ctx->dstW || dy < 0 || dy >= ctx->dstH) return;
-    ctx->pixels[(size_t)dy * ctx->dstW + dx] = gray4 & 0x0F;
+    if (!ctx || !ctx->sum || ctx->srcW <= 0 || ctx->srcH <= 0) return;
+    int dx = (int)((int64_t)sx * ctx->dstW / ctx->srcW);
+    int dy = (int)((int64_t)sy * ctx->dstH / ctx->srcH);
+    if (dx < 0 || dy < 0 || dx >= ctx->dstW || dy >= ctx->dstH) return;
+    size_t i = (size_t)dy * ctx->dstW + dx;
+    ctx->sum[i] += gray8;
+    if (ctx->cnt[i] < 0xFFFF) ctx->cnt[i]++;
+    else { ctx->sum[i] -= ctx->sum[i] / 0xFFFF; }   // не переповнитись (зменшення >65535:1 не буває, але)
 }
 
 static int raw4JpegDraw(JPEGDRAW* pDraw) {
@@ -53,7 +75,7 @@ static int raw4JpegDraw(JPEGDRAW* pDraw) {
         if (inline_image_maybe_abort_decode()) return 0;
         for (int xx = 0; xx < pDraw->iWidth; xx++) {
             uint16_t px = pDraw->pPixels[yy * pDraw->iWidth + xx];
-            raw4_accumulate(pDraw->x + xx, pDraw->y + yy, image_rgb565_to_gray4(px));
+            raw4_accumulate(pDraw->x + xx, pDraw->y + yy, image_rgb565_to_gray8(px));
         }
     }
     return 1;
@@ -64,9 +86,10 @@ static int raw4PngDraw(PNGDRAW* pDraw) {
     if (inline_image_maybe_abort_decode()) return 0;
     if (pDraw->iWidth <= 0 || pDraw->iWidth > g_raw4_ctx->srcW) return 0;
 
-    g_png_active->getLineAsRGB565(pDraw, g_raw4_ctx->pngLineBuf, PNG_RGB565_LITTLE_ENDIAN, 0xffffffff);
+    // прозоре — на білому папері (0xffffffff означало б «ігнорувати прозорість»: прозоре стало б кольором під ним)
+    g_png_active->getLineAsRGB565(pDraw, g_raw4_ctx->pngLineBuf, PNG_RGB565_LITTLE_ENDIAN, 0x00ffffff);
     for (int xx = 0; xx < pDraw->iWidth; xx++) {
-        raw4_accumulate(xx, pDraw->y, image_rgb565_to_gray4(g_raw4_ctx->pngLineBuf[xx]));
+        raw4_accumulate(xx, pDraw->y, image_rgb565_to_gray8(g_raw4_ctx->pngLineBuf[xx]));
     }
     return 1;
 }
@@ -355,7 +378,7 @@ static bool probe_image_file(const String& assetPath, int& imgW, int& imgH, size
     if (outSize) *outSize = assetSize;
 
     if (isJpeg(assetPath)) {
-        JPEGDEC* jpeg = new JPEGDEC();
+        JPEGDEC* jpeg = psNew<JPEGDEC>();
         if (!jpeg) return false;
         bool ok = jpeg->open(assetPath.c_str(), jpegFileOpen, jpegFileClose, jpegFileRead, jpegFileSeek, noopJpegDraw);
         if (!ok) debug_trace_mark("inline_image_probe_file:jpeg_open_failed", assetPath);
@@ -364,20 +387,24 @@ static bool probe_image_file(const String& assetPath, int& imgW, int& imgH, size
             imgH = jpeg->getHeight();
             jpeg->close();
         }
-        delete jpeg;
+        psDelete(jpeg);
         return ok;
     }
 
-    PNG* png = new PNG();
+    PNG* png = psNew<PNG>();
     if (!png) return false;
-    bool ok = png->open(assetPath.c_str(), pngFileOpen, pngFileClose, pngFileRead, pngFileSeek, noopPngDraw) == PNG_SUCCESS;
-    if (!ok) debug_trace_mark("inline_image_probe_file:png_open_failed", assetPath);
+    int rc = png->open(assetPath.c_str(), pngFileOpen, pngFileClose, pngFileRead, pngFileSeek, noopPngDraw);
+    bool ok = rc == PNG_SUCCESS;
+    if (!ok) {
+        debug_trace_mark("inline_image_probe_file:png_open_failed", assetPath + " rc=" + String(rc));
+        Serial.printf("IMG: PNG %s не відкрився (%d)\n", assetPath.c_str(), rc);
+    }
     if (ok) {
         imgW = png->getWidth();
         imgH = png->getHeight();
         png->close();
     }
-    delete png;
+    psDelete(png);
     return ok;
 }
 
@@ -399,15 +426,6 @@ static bool write_raw4_cache_from_image(const String& assetPath, const String& r
     if (!inline_image_asset_ok(assetSize, srcW, srcH, isPng(assetPath))) return false;
     if ((uint64_t)dstW * (uint64_t)dstH > 540ULL * 960ULL) return false;
 
-    // SAFETY: PNGdec + SD file callbacks are heap-corrupting on the ESP32-S3
-    // in this branch during raw4 generation. Do not attempt PNG pre-rendering
-    // on-device until that decoder path is fixed; JPEG inline images can still
-    // render, and PNGs degrade to the existing placeholder instead of rebooting.
-    if (isPng(assetPath)) {
-        debug_trace_mark("inline_image_raw4:png_disabled", assetPath);
-        return false;
-    }
-
     if (!ensure_inline_cache_dir()) return false;
 
     String tmpPath = rawPath + ".tmp";
@@ -421,22 +439,25 @@ static bool write_raw4_cache_from_image(const String& assetPath, const String& r
     ctx.dstW = dstW;
     ctx.dstH = dstH;
     ctx.out = &out;
-    ctx.deadlineMs = millis() + 2500;
+    ctx.deadlineMs = millis() + 15000;      // PNG 900×1400 з пам'яті декодується ~1–2 с; 15 с — лише запобіжник
     ctx.lastYieldMs = millis();
 
     size_t pixelCount = (size_t)dstW * (size_t)dstH;
     ctx.pixels = (uint8_t*)ps_malloc(pixelCount);
-    if (!ctx.pixels) {
+    ctx.sum = (uint32_t*)ps_calloc(pixelCount, sizeof(uint32_t));
+    ctx.cnt = (uint16_t*)ps_calloc(pixelCount, sizeof(uint16_t));
+    if (!ctx.pixels || !ctx.sum || !ctx.cnt) {
+        free(ctx.pixels); free(ctx.sum); free(ctx.cnt);
         out.close();
         SD.remove(tmpPath);
         return false;
     }
-    memset(ctx.pixels, 15, pixelCount);
+    unsigned long t0 = millis();
 
     bool ok = false;
     if (isJpeg(assetPath)) {
         debug_trace_mark("inline_image_raw4:jpeg", assetPath);
-        JPEGDEC* jpeg = new JPEGDEC();
+        JPEGDEC* jpeg = psNew<JPEGDEC>();
         if (jpeg && jpeg->open(assetPath.c_str(), jpegFileOpen, jpegFileClose, jpegFileRead, jpegFileSeek, raw4JpegDraw)) {
             g_raw4_ctx = &ctx;
             int dec = jpeg->decode(0, 0, 0);
@@ -447,16 +468,31 @@ static bool write_raw4_cache_from_image(const String& assetPath, const String& r
         } else {
             debug_trace_mark("inline_image_raw4:jpeg_open_failed", assetPath);
         }
-        delete jpeg;
+        psDelete(jpeg);
     } else if (isPng(assetPath)) {
         debug_trace_mark("inline_image_raw4:png", assetPath);
-        PNG* png = new PNG();
-        if (png && png->open(assetPath.c_str(), pngFileOpen, pngFileClose, pngFileRead, pngFileSeek, raw4PngDraw) == PNG_SUCCESS) {
+        // Увесь файл — у PSRAM і декодувати з пам'яті: без тисяч дрібних читань і переходів по SD
+        uint8_t* fileBuf = nullptr;
+        File src = SD.open(assetPath, FILE_READ);
+        size_t fileLen = src ? src.size() : 0;
+        if (src && fileLen > 0 && fileLen <= 6 * 1024 * 1024) {
+            fileBuf = (uint8_t*)ps_malloc(fileLen);
+            if (fileBuf && src.read(fileBuf, fileLen) != fileLen) { free(fileBuf); fileBuf = nullptr; }
+        }
+        if (src) src.close();
+        PNG* png = psNew<PNG>();
+        int rc = -1;
+        if (png) rc = fileBuf ? png->openRAM(fileBuf, (int)fileLen, raw4PngDraw)
+                              : png->open(assetPath.c_str(), pngFileOpen, pngFileClose, pngFileRead, pngFileSeek, raw4PngDraw);
+        if (rc != PNG_SUCCESS) Serial.printf("IMG: PNG %s не відкрився для декодування (%d)\n", assetPath.c_str(), rc);
+        if (png && rc == PNG_SUCCESS) {
             ctx.pngLineBuf = (uint16_t*)ps_malloc((size_t)srcW * sizeof(uint16_t));
             if (ctx.pngLineBuf) {
                 g_raw4_ctx = &ctx;
                 g_png_active = png;
-                ok = png->decode(nullptr, 0) == PNG_SUCCESS && !ctx.aborted;
+                int dec = png->decode(nullptr, 0);
+                ok = dec == PNG_SUCCESS && !ctx.aborted;
+                if (!ok) Serial.printf("IMG: PNG %s декодування %d, перервано %d\n", assetPath.c_str(), dec, (int)ctx.aborted);
                 g_png_active = nullptr;
                 g_raw4_ctx = nullptr;
                 free(ctx.pngLineBuf);
@@ -464,17 +500,23 @@ static bool write_raw4_cache_from_image(const String& assetPath, const String& r
             }
             png->close();
         }
-        delete png;
+        psDelete(png);
+        free(fileBuf);
     }
 
     if (ok) {
+        for (size_t i = 0; i < pixelCount; i++)
+            ctx.pixels[i] = ctx.cnt[i] ? (uint8_t)((ctx.sum[i] / ctx.cnt[i]) >> 4) : 15;   // gray8 → 0..15
         size_t written = out.write(ctx.pixels, pixelCount);
         ok = (written == pixelCount);
         debug_trace_mark("inline_image_raw4:write", String((uint32_t)written) + "/" + String((uint32_t)pixelCount));
     }
 
     free(ctx.pixels);
+    free(ctx.sum);
+    free(ctx.cnt);
     out.close();
+    Serial.printf("IMG: %s → %dx%d за %lu мс: %s\n", assetPath.c_str(), dstW, dstH, millis() - t0, ok ? "готово" : "помилка");
 
     if (!ok) {
         debug_trace_mark("inline_image_raw4:not_ok", assetPath);

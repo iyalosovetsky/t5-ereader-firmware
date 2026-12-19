@@ -12,7 +12,16 @@
 #include "image_tone.h"
 
 static JPEGDEC g_jpeg;
-static PNG g_png;
+// Декодер PNG (~50 КБ з буфером на ширину 1024) — у PSRAM, не у внутрішній пам'яті
+static PNG& pngDecoder() {
+    static PNG* p = nullptr;
+    if (!p) {
+        void* m = ps_malloc(sizeof(PNG));
+        p = m ? new (m) PNG() : new PNG();
+    }
+    return *p;
+}
+#define g_png pngDecoder()
 static Preferences g_prefs;
 
 struct SleepDrawContext {

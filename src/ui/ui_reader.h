@@ -50,6 +50,9 @@ AppState ui_reader_goto_touch(int x, int y, BookReader& reader,
 // Draw the TOC screen.
 void ui_reader_toc_draw(BookReader& reader, int& tocScroll);
 
+// Відкриваючи зміст: сторінка списку з пунктом, у якому зараз читаємо.
+void ui_reader_toc_open(BookReader& reader, int& tocScroll);
+
 // Handle touch on TOC screen.
 // Returns STATE_READER on chapter selection or back, current state otherwise.
 AppState ui_reader_toc_touch(int x, int y, BookReader& reader,

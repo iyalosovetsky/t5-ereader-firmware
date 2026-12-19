@@ -33,7 +33,16 @@ struct ThumbCacheEntry {
 
 static ThumbContext* g_thumbCtx = nullptr;
 static JPEGDEC g_jpeg;
-static PNG g_png;
+// Декодер PNG (~50 КБ з буфером на ширину 1024) — у PSRAM, не у внутрішній пам'яті
+static PNG& pngDecoder() {
+    static PNG* p = nullptr;
+    if (!p) {
+        void* m = ps_malloc(sizeof(PNG));
+        p = m ? new (m) PNG() : new PNG();
+    }
+    return *p;
+}
+#define g_png pngDecoder()
 static std::vector<ThumbCacheEntry> g_thumbCache;
 static const size_t MAX_THUMB_CACHE = 24;  // Increased from 16 to hold 3+ pages of poster view for pre-caching
 
@@ -68,8 +77,8 @@ static int jpegDrawCallback(JPEGDRAW* pDraw) {
 static int pngDrawCallback(PNGDRAW* pDraw) {
     if (!g_thumbCtx || !pDraw) return 0;
 
-    static uint16_t lineBuffer[1024];
-    if (pDraw->iWidth > 1024) return 0;
+    static uint16_t lineBuffer[PNG_MAX_BUFFERED_PIXELS / 4];   // найширший рядок, який відкриє PNGdec
+    if (pDraw->iWidth > PNG_MAX_BUFFERED_PIXELS / 4) return 0;
 
     g_png.getLineAsRGB565(pDraw, lineBuffer, PNG_RGB565_LITTLE_ENDIAN, 0xffffffff);
     for (int xx = 0; xx < pDraw->iWidth; xx++) {

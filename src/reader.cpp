@@ -322,7 +322,7 @@ String BookReader::readLineFromCache(int lineIndex) {
 // extraction and wrapping (a 1 MB chapter: ~12 s → well under 1 s).
 
 static const uint32_t LINE_INDEX_MAGIC = 0x3149434C;   // "LCI1"
-static const uint32_t LINE_CACHE_VERSION = 3;          // bump when wrapping changes (3: розділи — частини великих документів)
+static const uint32_t LINE_CACHE_VERSION = 4;          // bump when wrapping changes (3: розділи — частини великих документів; 4: PNG-картинки замість «[Зображення]»)
 
 String BookReader::lineCacheBase(int chapter) {
     const Settings& s = settings_get();
@@ -495,7 +495,7 @@ void BookReader::wrapTextToFile(const String& text) {
             String imgPath;
             if (inline_image_parse_raw(paragraph, imgPath)) {
                 bool probed = false;
-                if ((int)ESP.getFreeHeap() > 30000) {
+                if ((int)ESP.getFreeHeap() > 20000) {     // декодери й буфери картинок — у PSRAM
                     int lineH = display_font_height() + _lineSpacing;
                     int maxImgH = _linesPerPage * lineH;
                     InlineImageInfo info;
@@ -513,6 +513,7 @@ void BookReader::wrapTextToFile(const String& text) {
                     }
                 }
                 if (!probed) {
+                    Serial.printf("IMG: «%s» лишається заглушкою (вільно %u)\n", imgPath.c_str(), (unsigned)ESP.getFreeHeap());
                     writeLine(f, _lineOffsets, "[Зображення]");
                     _totalLines++;
                 }
