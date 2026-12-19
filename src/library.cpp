@@ -29,12 +29,31 @@ static bool ensure_dir(const char* path, const char* label) {
     return false;
 }
 
-bool library_init() {
-    SPI.begin(SD_SCLK, SD_MISO, SD_MOSI, SD_CS);
-    if (!SD.begin(SD_CS, SPI)) {
-        Serial.println("SD card mount failed");
-        return false;
+static bool _sdMounted = false;
+bool library_sd_mounted() { return _sdMounted; }
+void library_sd_unmount() { SD.end(); _sdMounted = false; }
+
+// Змонтувати картку. На холодному старті перша спроба інколи не вдається (2026-12-19: «Помилка SD-картки»
+// після кількох вмикань поспіль, а після перезапуску все читалось) — тож кілька спроб, остання на 1 МГц.
+static bool sdMount(int attempts) {
+    static const uint32_t freq[] = {4000000, 4000000, 1000000};
+    for (int i = 0; i < attempts; i++) {
+        if (i > 0) delay(250);
+        SD.end();
+        SPI.end();
+        SPI.begin(SD_SCLK, SD_MISO, SD_MOSI, SD_CS);
+        if (SD.begin(SD_CS, SPI, freq[min(i, 2)])) {
+            if (i > 0) Serial.printf("SD card mounted on attempt %d (%u Hz)\n", i + 1, (unsigned)freq[min(i, 2)]);
+            return true;
+        }
+        Serial.printf("SD card mount failed (attempt %d, card type %d)\n", i + 1, (int)SD.cardType());
     }
+    return false;
+}
+
+bool library_init(int attempts) {
+    _sdMounted = sdMount(attempts);
+    if (!_sdMounted) return false;
 
     uint64_t cardSize = SD.cardSize() / (1024 * 1024);
     Serial.printf("SD card: %llu MB\n", cardSize);

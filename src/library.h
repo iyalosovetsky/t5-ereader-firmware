@@ -25,7 +25,9 @@ enum LibraryFilter {
     FILTER_FINISHED,   // Progress at last chapter
 };
 
-bool library_init();
+bool library_init(int attempts = 3);   // змонтувати SD і створити теки застосунку
+bool library_sd_mounted();
+void library_sd_unmount();              // консоль: імітація «картка відпала»
 std::vector<BookInfo> library_scan();
 void library_sort(std::vector<BookInfo>& books);
 std::vector<int> library_filter(const std::vector<BookInfo>& books,

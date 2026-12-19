@@ -14,6 +14,7 @@
 
 void debug_dump_page();
 void debug_open(const String& path);   // main.cpp
+void debug_sd_drop(int holdSec);        // main.cpp
 void debug_jump(int spine, const String& quote);   // main.cpp
 void debug_print_resets();   // main.cpp
 bool usb_host_active();   // main.cpp: current reader page lines
@@ -132,6 +133,9 @@ static void cmd(const String& c, int appState) {
                       (unsigned)GPIO.func_out_sel_cfg[0].oen_inv_sel, (unsigned)(GPIO.enable & 1), (unsigned)(GPIO.out & 1),
                       (unsigned)(GPIO.in & 1), (unsigned)mux, (unsigned)((mux >> MCU_SEL_S) & 7),
                       (unsigned)((mux & FUN_IE) ? 1 : 0), (unsigned)((mux & FUN_PU) ? 1 : 0));
+    } else if (c.startsWith("sddrop")) {        // sddrop [N] — як «картка відпала»; N с не монтувати знову
+        debug_sd_drop(c.length() > 7 ? c.substring(7).toInt() : 0);
+        Serial.println("SDDROP");
     } else if (c == "resets") {
         debug_print_resets();
         Serial.println("END");

@@ -292,6 +292,7 @@ static void recordResetReason() {
 void debug_print_resets() {
     Preferences d;
     d.begin("diag", true);
+    Serial.printf("RESETS sdfail=%u\n", (unsigned)d.getUInt("sdfail", 0));
     uint32_t n = d.getUInt("n", 0);
     for (uint32_t i = (n > 4 ? n - 4 : 1); i <= n; i++) {
         char key[4];
@@ -868,11 +869,17 @@ void setup() {
 
     debug_trace_mark("setup:before_library_init");
     if (!library_init()) {
+        {   // для діагностики: скільки разів і коли картка не змонтувалась на старті (консоль: resets)
+            Preferences d;
+            d.begin("diag", false);
+            d.putUInt("sdfail", d.getUInt("sdfail", 0) + 1);
+            d.end();
+        }
         display_fill_screen(15);
         const char* err = "Помилка SD-картки!";
         int ew = display_text_width(err);
         display_draw_text((W - ew) / 2, H / 2 - 20, err, 0);
-        const char* hint = "Вставте SD-картку й перезапустіть";
+        const char* hint = "Перевірте картку — спробую ще раз";
         int hw = display_text_width(hint);
         display_draw_text((W - hw) / 2, H / 2 + 40, hint, 6);
         display_update();
@@ -1056,6 +1063,17 @@ void debug_jump(int spine, const String& quote) {
     unsigned long t0 = millis();
     bool ok = reader.jumpToQuote(spine, quote);
     Serial.printf("JUMP %s %lums page=%d\n", ok ? "OK" : "FAIL", millis() - t0, reader.getCurrentPage());
+    needsRedraw = true;
+}
+
+static unsigned long _sdHoldUntil = 0;     // консоль sddrop N: N секунд не монтувати (щоб побачити екран)
+
+void debug_sd_drop(int holdSec) {
+    _sdHoldUntil = millis() + holdSec * 1000UL;
+    library_sd_unmount();
+    books.clear();
+    updateFilteredIndices();
+    appState = STATE_LIBRARY;
     needsRedraw = true;
 }
 
@@ -1357,6 +1375,21 @@ void loop() {
                                           "draw:opds", "draw:opds-dl", "draw:help"};
         int st = (int)appState;
         wd_beat(st >= 0 && st < 13 ? drawStage[st] : "draw");
+    }
+    // Картка не змонтувалась — у бібліотеці пробувати знову кожні 3 с; вдалося — пересканувати
+    if (!library_sd_mounted() && appState == STATE_LIBRARY && (long)(millis() - _sdHoldUntil) >= 0) {
+        static unsigned long lastSdTry = 0;
+        if (millis() - lastSdTry > 3000) {
+            wd_beat("sd-remount");
+            if (library_init(1)) {
+                Serial.println("SD card: змонтована повторно, сканую бібліотеку");
+                books = library_scan();
+                updateFilteredIndices();
+                libraryScroll = 0;
+                needsRedraw = true;
+            }
+            lastSdTry = millis();
+        }
     }
     if (appState == STATE_READER && reader.getFilepath() != _lastReaderBook)
         _lastReaderBook = reader.getFilepath();

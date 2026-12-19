@@ -225,7 +225,17 @@ void ui_library_draw(
     const auto& visibleIdx = filteredIndices;
     int numVisible = (int)visibleIdx.size();
 
-    if (books.empty()) {
+    if (books.empty() && !library_sd_mounted()) {      // картка не прочиталась — main пробує ще раз кожні 3 с
+        int cy = H / 2 - 60;
+        const char* l1 = "SD-картка не читається";
+        display_draw_text((W - display_text_width(l1)) / 2, cy, l1, 0);
+        cy += FONT_H + 4;
+        const char* l2 = "Перевірте, чи вставлена картка.";
+        display_draw_text((W - display_text_width(l2)) / 2, cy, l2, 6);
+        cy += FONT_H + 4;
+        const char* l3 = "Пробую ще раз сама…";
+        display_draw_text((W - display_text_width(l3)) / 2, cy, l3, 6);
+    } else if (books.empty()) {
         int cy = H / 2 - 60;
         const char* line1 = "Книжок немає";
         int w1 = display_text_width(line1);
