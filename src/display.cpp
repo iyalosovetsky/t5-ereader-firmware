@@ -651,6 +651,28 @@ int display_font_height() {
     return _font->advance_y;
 }
 
+const void* display_font_for(int sizeLevel, bool serif) {
+    if (sizeLevel < 0) sizeLevel = 0;
+    if (sizeLevel >= FONT_SIZE_COUNT) sizeLevel = FONT_SIZE_COUNT - 1;
+    return serif ? _serif_fonts[sizeLevel] : _sans_fonts[sizeLevel];
+}
+
+int display_text_width_in(const void* font, const char* text) {
+    const GFXfont* f = (const GFXfont*)font;
+    if (!f || !text || !*text) return 0;
+    int w = 0;
+    const uint8_t* p = (const uint8_t*)text;
+    uint32_t cp;
+    while ((cp = next_codepoint(&p)) != 0) {
+        GFXglyph* glyph = nullptr;
+        get_glyph(f, cp, &glyph);                  // лише читає таблиці шрифту — безпечно з іншої задачі
+        if (glyph) w += glyph->advance_x;
+    }
+    return w;
+}
+
+int display_font_height_in(const void* font) { return font ? ((const GFXfont*)font)->advance_y : 0; }
+
 int display_font_ascender() {
     return _font->ascender;
 }

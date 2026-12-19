@@ -26,6 +26,14 @@ static void stripProgress(int pct) { progress("Розбираю текст", pct
 // 1516 pages — 12 s to wrap once, then the per-book line cache). 120 K used to cut such books to ~1/8.
 static const int MAX_WRAP_TEXT_CHARS = 2000000;
 
+// Наступний розділ у фоні (prefetchTask нижче)
+static volatile int _bgState = 0;           // 0 — нічого, 1 — розкладає, 2 — закінчила
+static volatile bool _bgCancel = false;
+static String _bgBook, _bgBase;
+static int _bgChapter = -1;
+static LayoutParams _bgP;
+static void prefetchSettle(const String& book, int chapter);
+
 static int countWords(const String& text) {
     int words = 0;
     bool inWord = false;
@@ -165,6 +173,8 @@ void BookReader::loadChapter(int chapter) {
     yield();
 
     if (!SD.exists(LINE_CACHE_DIR)) SD.mkdir(LINE_CACHE_DIR);
+    if (_bgState == 1 && _bgChapter == chapter && _bgBook == _filepath) progress("Готую розділ", -1);
+    prefetchSettle(_filepath, chapter);
     String cacheBase = lineCacheBase(chapter);
     _lineCachePath = cacheBase + ".txt";
     unsigned long tLoad0 = millis();
@@ -272,6 +282,14 @@ void BookReader::updatePageLines() {
         Serial.printf("updatePageLines: page %d, lines %d-%d from %s\n",
                       _currentPage, pr.lineStart, pr.lineEnd, _lineCachePath.c_str());
 
+        // Наступна сторінка вже прочитана заздалегідь (prefetchNextPage) — без картки
+        if (_prePage == _currentPage && _preCache == _lineCachePath && !_preLines.empty()) {
+            _currentPageLines.swap(_preLines);
+            _preLines.clear();
+            _prePage = -1;
+            Serial.printf("updatePageLines: page %d — з пам'яті\n", _currentPage);
+            return;
+        }
         // Read all lines for this page in a single file open
         File f = SD.open(_lineCachePath, FILE_READ);
         if (f) {
@@ -337,21 +355,22 @@ String BookReader::lineCacheBase(int chapter) {
     return String(name);
 }
 
-bool BookReader::saveLineIndex(const String& idxPath) {
-    File cache = SD.open(_lineCachePath, FILE_READ);
+static bool writeIndex(const String& idxPath, const String& txtPath, const std::vector<uint32_t>& offsets,
+                       const std::map<int, int>& imageLines, int totalLines, int words) {
+    File cache = SD.open(txtPath, FILE_READ);
     uint32_t txtSize = cache ? (uint32_t)cache.size() : 0;
     if (cache) cache.close();
     if (!txtSize) return false;
     File f = SD.open(idxPath, FILE_WRITE);
     if (!f) return false;
-    uint32_t hdr[] = { LINE_INDEX_MAGIC, (uint32_t)_totalLines, (uint32_t)_currentChapterWordCount, txtSize,
-                       (uint32_t)_lineOffsets.size(), (uint32_t)_imageLines.size() };
+    uint32_t hdr[] = { LINE_INDEX_MAGIC, (uint32_t)totalLines, (uint32_t)words, txtSize,
+                       (uint32_t)offsets.size(), (uint32_t)imageLines.size() };
     bool ok = f.write((const uint8_t*)hdr, sizeof hdr) == sizeof hdr;
-    if (ok && !_lineOffsets.empty()) {
-        size_t n = _lineOffsets.size() * sizeof(uint32_t);
-        ok = f.write((const uint8_t*)_lineOffsets.data(), n) == n;
+    if (ok && !offsets.empty()) {
+        size_t n = offsets.size() * sizeof(uint32_t);
+        ok = f.write((const uint8_t*)offsets.data(), n) == n;
     }
-    for (const auto& kv : _imageLines) {
+    for (const auto& kv : imageLines) {
         if (!ok) break;
         int32_t pair[] = { kv.first, kv.second };
         ok = f.write((const uint8_t*)pair, sizeof pair) == sizeof pair;
@@ -359,6 +378,10 @@ bool BookReader::saveLineIndex(const String& idxPath) {
     f.close();
     if (!ok) SD.remove(idxPath);
     return ok;
+}
+
+bool BookReader::saveLineIndex(const String& idxPath) {
+    return writeIndex(idxPath, _lineCachePath, _lineOffsets, _imageLines, _totalLines, _currentChapterWordCount);
 }
 
 bool BookReader::loadLineIndex(const String& idxPath) {
@@ -441,19 +464,35 @@ static void writeLine(File& f, std::vector<uint32_t>& offsets, const String& lin
     f.print('\n');
 }
 
-void BookReader::wrapTextToFile(const String& text) {
+LayoutParams BookReader::layoutParams(bool showProgress) {
+    const Settings& st = settings_get();
+    int level = constrain((int)st.fontSizeLevel, 0, FONT_SIZE_LEVEL_COUNT - 1);
+    LayoutParams P;
+    P.font = display_font_for(level, st.serifFont);
+    P.fontH = display_font_height_in(P.font);
+    P.maxWidth = _maxLineWidth;
+    P.linesPerPage = _linesPerPage;
+    P.lineSpacing = _lineSpacing;
+    P.filepath = _filepath;
+    P.quiet = !showProgress;
+    return P;
+}
+
+// Розбити текст розділу на рядки у файл кешу. Лише явні параметри (шрифт, ширина…) — працює і з фонової
+// задачі (prefetch), не чіпаючи поточний шрифт екрана й поля BookReader. false — скасовано.
+static bool wrapToFile(EpubParser& parser, const String& text, const String& txtPath, const LayoutParams& P,
+                       LayoutResult& R) {
     // Ensure cache directory exists
     if (!SD.exists(LINE_CACHE_DIR)) SD.mkdir(LINE_CACHE_DIR);
 
-    // _lineCachePath is chosen by loadChapter() (per book, chapter and layout)
-    _lineOffsets.clear();
-    _imageLines.clear();
-    _totalLines = 0;
+    R.offsets.clear();
+    R.imageLines.clear();
+    R.totalLines = 0;
 
-    File f = SD.open(_lineCachePath, FILE_WRITE);
+    File f = SD.open(txtPath, FILE_WRITE);
     if (!f) {
         Serial.println("ERROR: cannot open line cache for writing");
-        return;
+        return false;
     }
 
     String workingText = text;
@@ -463,7 +502,7 @@ void BookReader::wrapTextToFile(const String& text) {
     }
 
     int textLen = workingText.length();
-    if (textLen == 0) { f.close(); return; }
+    if (textLen == 0) { f.close(); return true; }
 
     int start = 0;
     unsigned long lastYieldMs = millis();
@@ -472,9 +511,10 @@ void BookReader::wrapTextToFile(const String& text) {
         if (nowMs - lastYieldMs >= 50) {
             yield();
             lastYieldMs = nowMs;
-            progress("Розбиваю на рядки", (int)((int64_t)start * 100 / textLen));
+            if (!P.quiet) progress("Розбиваю на рядки", (int)((int64_t)start * 100 / textLen));
         }
 
+        if (P.cancel && *P.cancel) { f.close(); SD.remove(txtPath); return false; }   // фон: людина пішла далі
         int nl = workingText.indexOf('\n', start);
         if (nl < 0) nl = textLen;
 
@@ -482,8 +522,8 @@ void BookReader::wrapTextToFile(const String& text) {
         paragraph.trim();
 
         if (paragraph.length() == 0) {
-            writeLine(f, _lineOffsets, "");
-            _totalLines++;
+            writeLine(f, R.offsets, "");
+            R.totalLines++;
             start = nl + 1;
             continue;
         }
@@ -494,26 +534,26 @@ void BookReader::wrapTextToFile(const String& text) {
             if (inline_image_parse_raw(paragraph, imgPath)) {
                 bool probed = false;
                 if ((int)ESP.getFreeHeap() > 20000) {     // декодери й буфери картинок — у PSRAM
-                    int lineH = display_font_height() + _lineSpacing;
-                    int maxImgH = _linesPerPage * lineH;
+                    int lineH = P.fontH + P.lineSpacing;
+                    int maxImgH = P.linesPerPage * lineH;
                     InlineImageInfo info;
-                    if (inline_image_probe(_parser, _filepath, imgPath, _maxLineWidth, maxImgH, info)) {
+                    if (inline_image_probe(parser, P.filepath, imgPath, P.maxWidth, maxImgH, info)) {
                         info.linesConsumed = max(1, (info.displayH + lineH - 1) / lineH);
-                        _imageLines[_totalLines] = info.linesConsumed;
-                        writeLine(f, _lineOffsets, inline_image_build_marker(
+                        R.imageLines[R.totalLines] = info.linesConsumed;
+                        writeLine(f, R.offsets, inline_image_build_marker(
                             info.assetPath, info.displayW, info.displayH, info.linesConsumed));
-                        _totalLines++;
+                        R.totalLines++;
                         for (int j = 1; j < info.linesConsumed; j++) {
-                            writeLine(f, _lineOffsets, IMG_CONT_MARKER);
-                            _totalLines++;
+                            writeLine(f, R.offsets, IMG_CONT_MARKER);
+                            R.totalLines++;
                         }
                         probed = true;
                     }
                 }
                 if (!probed) {
                     Serial.printf("IMG: «%s» лишається заглушкою (вільно %u)\n", imgPath.c_str(), (unsigned)ESP.getFreeHeap());
-                    writeLine(f, _lineOffsets, "[Зображення]");
-                    _totalLines++;
+                    writeLine(f, R.offsets, "[Зображення]");
+                    R.totalLines++;
                 }
                 start = nl + 1;
                 continue;
@@ -523,7 +563,7 @@ void BookReader::wrapTextToFile(const String& text) {
         // Word-wrap the paragraph
         String currentLine;
         int currentWidth = 0;
-        int spaceWidth = display_text_width(" ");
+        int spaceWidth = display_text_width_in(P.font, " ");
         int indentWidth = spaceWidth * 3;
         bool firstLine = true;
 
@@ -537,11 +577,11 @@ void BookReader::wrapTextToFile(const String& text) {
             while (wEnd < paraLen && paragraph[wEnd] != ' ') wEnd++;
 
             String word = paragraph.substring(wStart, wEnd);
-            int wordWidth = display_text_width(word.c_str());
+            int wordWidth = display_text_width_in(P.font, word.c_str());
 
             if (currentLine.length() == 0) {
                 if (firstLine) { currentLine = "   "; currentWidth = indentWidth; }
-                if (currentWidth + wordWidth > _maxLineWidth) {
+                if (currentWidth + wordWidth > P.maxWidth) {
                     String partial = currentLine;
                     int pw = currentWidth;
                     // Split by whole UTF-8 sequences, never inside a Cyrillic letter
@@ -549,10 +589,10 @@ void BookReader::wrapTextToFile(const String& text) {
                         int cl = 1;
                         while (ci + cl < (int)word.length() && ((uint8_t)word[ci + cl] & 0xC0) == 0x80) cl++;
                         String ch = word.substring(ci, ci + cl);
-                        int cw = display_text_width(ch.c_str());
-                        if (pw + cw > _maxLineWidth && partial.length() > 0) {
-                            writeLine(f, _lineOffsets, partial);
-                            _totalLines++;
+                        int cw = display_text_width_in(P.font, ch.c_str());
+                        if (pw + cw > P.maxWidth && partial.length() > 0) {
+                            writeLine(f, R.offsets, partial);
+                            R.totalLines++;
                             firstLine = false;
                             partial = "";
                             pw = 0;
@@ -567,12 +607,12 @@ void BookReader::wrapTextToFile(const String& text) {
                     currentWidth += wordWidth;
                     firstLine = false;
                 }
-            } else if (currentWidth + spaceWidth + wordWidth <= _maxLineWidth) {
+            } else if (currentWidth + spaceWidth + wordWidth <= P.maxWidth) {
                 currentLine += " " + word;
                 currentWidth += spaceWidth + wordWidth;
             } else {
-                writeLine(f, _lineOffsets, currentLine);
-                _totalLines++;
+                writeLine(f, R.offsets, currentLine);
+                R.totalLines++;
                 firstLine = false;
                 currentLine = word;
                 currentWidth = wordWidth;
@@ -581,14 +621,119 @@ void BookReader::wrapTextToFile(const String& text) {
         }
 
         if (currentLine.length() > 0) {
-            writeLine(f, _lineOffsets, currentLine);
-            _totalLines++;
+            writeLine(f, R.offsets, currentLine);
+            R.totalLines++;
         }
 
         start = nl + 1;
     }
 
     f.close();
+    return true;
+}
+
+void BookReader::wrapTextToFile(const String& text) {
+    LayoutParams P = layoutParams(true);
+    LayoutResult R;
+    wrapToFile(_parser, text, _lineCachePath, P, R);
+    _lineOffsets.swap(R.offsets);
+    _imageLines.swap(R.imageLines);
+    _totalLines = R.totalLines;
+}
+
+
+
+// ─── Наступний розділ у фоні ──────────────────────────────────────────
+
+static void prefetchTask(void*) {
+    unsigned long t0 = millis();
+    bool ok = false;
+    int lines = 0, images = 0;
+    {
+        EpubParser parser;
+        if (!_bgCancel && parser.open(_bgBook.c_str()) && !parser.needsSplit()) {   // великі — вже поділені main
+            String text = parser.getChapterText(_bgChapter);
+            if (text.length() == 0) text = "[Не вдалося завантажити розділ]\n\nМожливо, він завеликий.";
+            int words = countWords(text);
+            LayoutResult R;
+            inline_image_set_cancel(&_bgCancel);
+            ok = !_bgCancel && wrapToFile(parser, text, _bgBase + ".txt", _bgP, R) && !_bgCancel;
+            inline_image_set_cancel(nullptr);
+            text = String();
+            if (ok) ok = writeIndex(_bgBase + ".idx", _bgBase + ".txt", R.offsets, R.imageLines, R.totalLines, words);
+            lines = R.totalLines;
+            images = (int)R.imageLines.size();
+            if (!ok) { SD.remove(_bgBase + ".txt"); SD.remove(_bgBase + ".idx"); }
+        }
+        parser.close();
+    }
+    Serial.printf("PREFETCH: розділ %d — %s за %lu мс (%d рядків, %d картинок)\n", _bgChapter,
+                  ok ? "готовий" : (_bgCancel ? "скасовано" : "не вдалося"), millis() - t0, lines, images);
+    _bgState = 2;
+    vTaskDelete(nullptr);
+}
+
+void BookReader::prefetchNextPage() {
+    int p = _currentPage + 1;
+    if (p >= (int)_pages.size() || (_prePage == p && _preCache == _lineCachePath)) return;
+    unsigned long t0 = millis();
+    std::vector<String> lines;
+    File f = SD.open(_lineCachePath, FILE_READ);
+    if (!f) return;
+    const PageRange& pr = _pages[p];
+    for (int i = pr.lineStart; i < pr.lineEnd && i < _totalLines && i < (int)_lineOffsets.size(); i++) {
+        f.seek(_lineOffsets[i]);
+        lines.push_back(f.readStringUntil('\n'));
+    }
+    f.close();
+    int imgs = 0;
+    for (const String& l : lines) {
+        String path;
+        int w = 0, h = 0, n = 0;
+        if (inline_image_is_marker(l) && inline_image_parse_enriched(l, path, w, h, n) && inline_image_prefetch(path, w, h)) imgs++;
+    }
+    _preLines.swap(lines);
+    _prePage = p;
+    _preCache = _lineCachePath;
+    Serial.printf("PREFETCH: сторінка %d — %d рядків, %d картинок, %lu мс\n", p + 1, (int)_preLines.size(), imgs, millis() - t0);
+}
+
+void BookReader::prefetchTick() {
+    prefetchNextPage();
+    if (_bgState == 2) _bgState = 0;
+    if (_bgState != 0 || _filepath.length() == 0) return;
+    int next = _currentChapter + 1;
+    if (next >= _parser.getChapterCount()) return;
+    if (_prefetchBook == _filepath && _prefetchBookChapter == next) return;   // уже готовий чи пробували
+    _prefetchBook = _filepath;
+    _prefetchBookChapter = next;
+    String base = lineCacheBase(next);
+    if (SD.exists(base + ".idx")) return;
+    _bgBook = _filepath;
+    _bgBase = base;
+    _bgChapter = next;
+    _bgP = layoutParams(false);
+    _bgP.cancel = &_bgCancel;
+    _bgCancel = false;
+    _bgState = 1;
+    if (xTaskCreatePinnedToCore(prefetchTask, "prefetch", 16384, nullptr, 1, nullptr, 0) != pdPASS) _bgState = 0;
+    else Serial.printf("PREFETCH: готую розділ %d у фоні\n", next);
+}
+
+void BookReader::prefetchCancel() {
+    if (_bgState != 1) return;
+    _bgCancel = true;
+    while (_bgState == 1) { wd_beat("prefetch:cancel"); delay(10); }
+}
+
+// loadChapter: розділ, який саме готує фон, — дочекатися (далі з кешу); інший — фон скасувати
+static void prefetchSettle(const String& book, int chapter) {
+    if (_bgState != 1) return;
+    bool same = _bgBook == book && _bgChapter == chapter;
+    if (!same) _bgCancel = true;
+    unsigned long t0 = millis();
+    while (_bgState == 1) { wd_beat(same ? "prefetch:wait" : "prefetch:cancel"); delay(10); }
+    Serial.printf("PREFETCH: %s розділу %d — %lu мс\n", same ? "дочекався" : "скасував", _bgChapter, millis() - t0);
 }
 
 bool BookReader::nextPage() {

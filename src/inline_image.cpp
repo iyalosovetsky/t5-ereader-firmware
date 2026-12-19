@@ -40,8 +40,12 @@ template <typename T> static void psDelete(T* p) {
     free(p);
 }
 
+static volatile bool* g_cancel = nullptr;
+void inline_image_set_cancel(volatile bool* flag) { g_cancel = flag; }
+
 static bool inline_image_maybe_abort_decode() {
     if (!g_raw4_ctx) return false;
+    if (g_cancel && *g_cancel) { g_raw4_ctx->aborted = true; return true; }
     uint32_t now = millis();
     if (g_raw4_ctx->deadlineMs && (int32_t)(now - g_raw4_ctx->deadlineMs) >= 0) {
         g_raw4_ctx->aborted = true;
@@ -574,55 +578,57 @@ bool inline_image_probe(EpubParser& parser, const String& bookPath, const String
     return true;
 }
 
+// Готові картинки (raw4) — у PSRAM, по одній на сторінку: поточна й наступна. Файл читається одним шматком
+// (раніше — по 64 байти, ~5500 читань на картинку 480×738), а наступну reader підвантажує заздалегідь.
+struct Raw4Mem { String path; uint8_t* px = nullptr; size_t n = 0; uint32_t use = 0; };
+static Raw4Mem g_r4[3];
+
+static const uint8_t* raw4_get(const String& path, size_t n) {
+    static uint32_t tick = 0;
+    for (auto& e : g_r4)
+        if (e.px && e.n == n && e.path == path) { e.use = ++tick; return e.px; }
+    File f = SD.open(path, FILE_READ);
+    if (!f || f.isDirectory() || (size_t)f.size() != n) { if (f) f.close(); return nullptr; }
+    uint8_t* px = (uint8_t*)ps_malloc(n);
+    bool ok = px && f.read(px, n) == n;
+    f.close();
+    if (!ok) { free(px); return nullptr; }
+    Raw4Mem* slot = &g_r4[0];
+    for (auto& e : g_r4) if (!e.px || e.use < slot->use) { slot = &e; if (!e.px) break; }
+    free(slot->px);
+    slot->path = path;
+    slot->px = px;
+    slot->n = n;
+    slot->use = ++tick;
+    return px;
+}
+
+bool inline_image_prefetch(const String& raw4Path, int w, int h) {
+    if (w <= 0 || h <= 0) return false;
+    return raw4_get(raw4Path, (size_t)w * h) != nullptr;
+}
+
 bool inline_image_render(const String& raw4Path,
                          int dstX, int dstY, int dstW, int dstH) {
     debug_trace_mark("inline_image_render:raw4", raw4Path);
     if (dstW <= 0 || dstH <= 0) return false;
-    if (!raw4_has_valid_size(raw4Path, dstW, dstH)) {
+    unsigned long t0 = millis();
+    const uint8_t* px = raw4_get(raw4Path, (size_t)dstW * dstH);
+    if (!px) {
         debug_trace_mark("inline_image_render:invalid_raw4", raw4Path);
         return false;
     }
-
-    File f = SD.open(raw4Path, FILE_READ);
-    if (!f || f.isDirectory()) {
-        debug_trace_mark("inline_image_render:open_failed", raw4Path);
-        if (f) f.close();
-        return false;
-    }
-
-    const int chunk = 64;
-    uint8_t buf[chunk];
-    int x = 0;
-    int y = 0;
-    uint32_t lastYieldMs = millis();
-    bool ok = true;
-
-    while (y < dstH) {
-        int remaining = dstW * dstH - (y * dstW + x);
-        int want = remaining > chunk ? chunk : remaining;
-        int n = f.read(buf, want);
-        if (n != want) { ok = false; break; }
-        for (int i = 0; i < n; i++) {
-            int px = dstX + x;
-            int py = dstY + y;
-            if (px >= 0 && py >= 0 && px < display_width() && py < display_height()) {
-                display_draw_pixel(px, py, buf[i] & 0x0F);
-            }
-            x++;
-            if (x >= dstW) {
-                x = 0;
-                y++;
-                if (y >= dstH) break;
-            }
-        }
-        uint32_t now = millis();
-        if (now - lastYieldMs >= 16) {
-            yield();
-            lastYieldMs = now;
+    unsigned long t1 = millis();
+    for (int y = 0; y < dstH; y++) {
+        int py = dstY + y;
+        if (py < 0 || py >= display_height()) continue;
+        const uint8_t* row = px + (size_t)y * dstW;
+        for (int x = 0; x < dstW; x++) {
+            int pxx = dstX + x;
+            if (pxx >= 0 && pxx < display_width()) display_draw_pixel(pxx, py, row[x] & 0x0F);
         }
     }
-
-    f.close();
-    debug_trace_mark("inline_image_render:done", ok ? "ok" : "fail");
-    return ok;
+    Serial.printf("IMG: показ %dx%d — читання %lu мс, малювання %lu мс\n", dstW, dstH, t1 - t0, millis() - t1);
+    debug_trace_mark("inline_image_render:done", "ok");
+    return true;
 }

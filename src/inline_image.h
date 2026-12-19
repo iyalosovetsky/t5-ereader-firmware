@@ -46,5 +46,7 @@ bool inline_image_probe(EpubParser& parser, const String& bookPath, const String
 // Render a pre-rendered raw4 cache file to the portrait framebuffer.
 // The raw4 file stores one 4-bit grayscale pixel value per byte, intentionally
 // trading SD space for a simple streaming draw path with no PNG/JPEG decode.
+void inline_image_set_cancel(volatile bool* flag);   // фонова розкладка: людина пішла далі — кинути декодування
+bool inline_image_prefetch(const String& raw4Path, int w, int h);   // наступна сторінка — заздалегідь у PSRAM
 bool inline_image_render(const String& raw4Path,
                          int dstX, int dstY, int dstW, int dstH);

@@ -25,6 +25,10 @@ String text_shorten(const String& s);
 // Portrait framebuffer, 540×960, 4 bpp packed (high nibble = even x); 0 = black, 15 = white
 const uint8_t* display_portrait_fb();
 int  display_font_height();
+// Шрифт явно (не поточний): фонова розкладка розділу міряє рядки, не чіпаючи шрифт, яким малює інтерфейс
+const void* display_font_for(int sizeLevel, bool serif);
+int  display_text_width_in(const void* font, const char* text);
+int  display_font_height_in(const void* font);
 int  display_font_ascender();
 int  display_width();
 int  display_height();

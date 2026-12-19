@@ -6,6 +6,21 @@
 #include "epub.h"
 #include "sync.h"
 
+// Параметри розкладки розділу на рядки — явно, щоб розкладати і з фонової задачі (наступний розділ, поки
+// читаємо цей), не чіпаючи шрифт екрана й поля BookReader
+struct LayoutParams {
+    const void* font = nullptr;
+    int maxWidth = 1, linesPerPage = 1, lineSpacing = 0, fontH = 0;
+    String filepath;
+    volatile bool* cancel = nullptr;     // фон: людина пішла в інший розділ чи книжку
+    bool quiet = false;                  // без екрана «Розбиваю на рядки»
+};
+struct LayoutResult {
+    std::vector<uint32_t> offsets;
+    std::map<int, int> imageLines;
+    int totalLines = 0;
+};
+
 struct PageRange {
     int lineStart;
     int lineEnd;  // exclusive
@@ -104,6 +119,12 @@ public:
     // Parser access for inline image rendering
     EpubParser& getParser() { return _parser; }
 
+    // Проактивно: поки читаємо розділ, наступний розкладається у фоні (рядки й картинки — у кеш на картці),
+    // тож перехід на нього — з кешу, без «Розбиваю на рядки». main.cpp кличе, коли людина не торкається.
+    void prefetchTick();
+    void prefetchCancel();             // перед сном: зупинити й дочекатися
+    void prefetchNextPage();           // рядки й картинки наступної сторінки — у пам'ять заздалегідь
+
 private:
     EpubParser _parser;
     String _title;
@@ -126,6 +147,12 @@ private:
     bool _syncPending = false;  // відкрили книжку з номером Calibre — main.cpp запустить фонову синхронізацію
     String lineCacheBase(int chapter);
     bool saveLineIndex(const String& idxPath);
+    LayoutParams layoutParams(bool showProgress);
+    int _prefetchBookChapter = -1;      // для якого розділу цієї книжки вже пробували (не рахувати шлях щоразу)
+    String _prefetchBook;
+    std::vector<String> _preLines;      // рядки наступної сторінки, прочитані заздалегідь
+    int _prePage = -1;
+    String _preCache;                   // файл кешу, з якого вони
     bool loadLineIndex(const String& idxPath);
     std::vector<PageRange> _pages;
     std::vector<String> _currentPageLines;

@@ -232,7 +232,10 @@ static volatile unsigned long _wdBeat = 0;
 static char _wdStageBuf[40] = "boot";       // копія: крок буває і з debug_trace_mark (не лише літерал)
 static volatile const char* _wdStage = _wdStageBuf;
 static const unsigned long WD_HANG_MS = 90000;
+static TaskHandle_t _mainTask = nullptr;   // крок рахується лише від циклу: фонові задачі (позиція, перелік,
+                                           // наступний розділ) не мають маскувати зависання головного циклу
 void wd_beat(const char* stage) {
+    if (_mainTask && xTaskGetCurrentTaskHandle() != _mainTask) return;
     _wdBeat = millis();
     if (stage && strncmp(_wdStageBuf, stage, sizeof _wdStageBuf - 1) != 0) {
         strncpy(_wdStageBuf, stage, sizeof _wdStageBuf - 1);
@@ -751,6 +754,7 @@ static void handleWifiTouch(int x, int y) {
 static void enterDeepSleep(bool triggeredByButton) {
     if (Serial) Serial.println("Entering deep sleep...");
     sync_wait_idle();               // фонова синхронізація позиції ще тримає Wi-Fi
+    reader.prefetchCancel();        // фонова розкладка наступного розділу — зупинити
 
     // Save progress whenever a book is open, regardless of which sub-state
     // (reader, menu, TOC, bookmarks, settings) we're currently in.
@@ -942,6 +946,7 @@ void setup() {
         Serial.printf("Cold boot: resume book=%d\n", (int)coldResume);
     }
     recordResetReason();
+    _mainTask = xTaskGetCurrentTaskHandle();
     wd_beat("setup");                // сторож стежить і за стартом (відкриття книжки після RST теж може зависнути)
     xTaskCreatePinnedToCore(watchdogTask, "wd", 3072, nullptr, 1, nullptr, 0);
 
@@ -1597,6 +1602,9 @@ void loop() {
         if (appState == STATE_READER) ui_status_tick(ui_reader_header_right(), HEADER_HEIGHT - 18, false, 15, 2);
         else if (appState == STATE_LIBRARY) ui_status_tick(W - MARGIN_X, HEADER_HEIGHT - 18, true, 2);
     }
+
+    // Наступний розділ — у фоні, поки людина читає цей (1,5 с без дотиків після сторінки)
+    if (appState == STATE_READER && !needsRedraw && millis() - lastTouchOrButtonTime > 1500) reader.prefetchTick();
 
     // Перелік Calibre: оновлювати у фоні, поки людина в бібліотеці чи пошуку (не частіше ніж раз на 10 хв)
     if ((appState == STATE_LIBRARY || appState == STATE_SEARCH) && !needsRedraw && library_sd_mounted())
