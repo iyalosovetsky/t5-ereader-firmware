@@ -422,6 +422,7 @@ static void enterDeepSleep(bool triggeredByButton) {
     // (reader, menu, TOC, bookmarks, settings) we're currently in.
     if (reader.getTitle().length() > 0) {
         reader.updateReadingTime();
+        reader.syncPush();          // верх сторінки → домашній сервер (браузер, Кіра, AlReaderX)
         reader.saveProgress();
     }
     if (wifi_upload_running()) {
@@ -936,6 +937,7 @@ void loop() {
             int absDy = 0;
             unsigned long duration = millis() - touchDownTime;
             bool isLongPress = (duration >= LONG_PRESS_MS);
+            Serial.printf("TOUCH %d,%d %lums state=%d\n", tx, ty, duration, (int)appState);
 
             // Detect horizontal swipe in reader and library modes.
             // We only have a valid end coordinate while the finger is still down;
@@ -1012,6 +1014,7 @@ void loop() {
                             os.statusMsg = "";
                             if (opds_store_needs_library_refresh()) {
                                 books = library_scan();
+                                updateFilteredIndices();   // інакше нові книжки не видно до перезапуску
                                 cover_cache_clear();
                                 opds_store_clear_refresh_flag();
                             }

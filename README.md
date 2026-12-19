@@ -16,6 +16,20 @@ If you are new to this project, follow these steps to get reading:
 4. **Flash**: Use PlatformIO to build and upload the firmware (see **Build** below).
 5. **Boot**: Insert the SD card, power on, and the library will load automatically.
 
+## Цей форк: українською й з домашньою бібліотекою
+
+- Кирилиця й типографіка в усіх шрифтах (`tools/fontconvert.py --intervals`), український інтерфейс (`tools/ui_uk.py`).
+- Великі розділи цілком (однофайлові EPUB) і кеш рядків для кожної книжки й верстки (`/books/.linecache`).
+- **Домашня бібліотека** (`include/home_server.h`, `HOME_SERVER` = `http://zen4.lan:8800`): каталог OPDS
+  з calibre-reader (`t5.py`), FB2 сервер віддає як EPUB. Книжка з каталогу зберігається як `<id в Calibre> <назва>.epub`.
+- **Спільна позиція** (`src/sync.cpp`): при відкритті книжки плата питає сервер, де читали (браузер, Кіра,
+  AlReaderX), і переходить за цитатою; при закритті книжки й сні віддає верх сторінки — лише якщо гортали.
+  Wi-Fi вмикається на ~1 с на запит; після невдачі 10 хв не пробує (поза домом).
+- **Оновлення** з домашнього сервера, а не з GitHub автора: `pio run && tools/publish_fw.sh`, на платі
+  «Налаштування → Пристрій → Оновлення». Новіша — з більшим номером збірки (`tools/fw_build.py`).
+- USB-консоль для перевірок без рук: `tools/t5ctl.py shot a.png`, `tap X Y`, `page`, `state`, `ls`, `rm`, `crc`…
+  (поки плата підключена до комп'ютера, вона не засинає).
+
 ## Status
 
 Current firmware version: **v0.4.5**

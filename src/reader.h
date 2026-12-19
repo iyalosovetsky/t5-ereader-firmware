@@ -82,6 +82,12 @@ public:
     uint32_t getEstimatedChapterRemainingMs() const;
     uint32_t getEstimatedBookRemainingMs() const;
     int getApproxBookPercent() const;
+
+    // Спільна позиція з домашнім сервером (sync.cpp): цитата з верху сторінки
+    String pageQuote() const;
+    bool jumpToQuote(int spine, const String& quote);
+    bool syncPull();    // openBook(): новіша позиція з сервера → перейти
+    void syncPush();    // closeBook(), сон: верх сторінки → сервер
     int getApproxBookPage() const;
     int getApproxBookPageCount() const;
     const String& getAuthor() const { return _author; }
@@ -105,6 +111,9 @@ private:
     // Inline image marker lines: line index → lines it occupies (filled by wrapTextToFile,
     // so paginateLines() needs no SD reads — 22 732 lines took 13 s that way)
     std::map<int, int> _imageLines;
+    double _syncT = 0;          // час на сервері останньої синхронізованої позиції
+    String _syncQuote;          // її цитата
+    bool _userMoved = false;    // гортали після відкриття чи останньої синхронізації
     String lineCacheBase(int chapter);
     bool saveLineIndex(const String& idxPath);
     bool loadLineIndex(const String& idxPath);

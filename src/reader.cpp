@@ -9,6 +9,8 @@
 #include <SD.h>
 #include <Preferences.h>
 #include <esp_rom_crc.h>
+#include "sync.h"
+#include <algorithm>
 
 static Preferences _prefs;
 
@@ -55,6 +57,8 @@ bool BookReader::openBook(const char* filepath) {
     debug_trace_mark("reader:openBook:after_loadProgress", String(_currentChapter) + ":" + String(_currentPage));
     loadChapter(_currentChapter);
     debug_trace_mark("reader:openBook:after_loadChapter", String(_currentChapter));
+    _userMoved = false;
+    syncPull();
 
     // Update last-read order (monotonic counter in NVS)
     _prefs.begin("ereader", false);
@@ -98,6 +102,7 @@ void BookReader::recalculateLayout() {
 }
 
 void BookReader::closeBook() {
+    if (_filepath.length() > 0) syncPush();
     updateReadingTime();
     saveProgress();
     _parser.close();
@@ -562,6 +567,7 @@ void BookReader::wrapTextToFile(const String& text) {
 }
 
 bool BookReader::nextPage() {
+    _userMoved = true;   // позицію змінила людина — при закритті/сні її варто віддати серверу
     recordPageTurnTime();
     bool chapterChange = false;
     if (_currentPage + 1 < _totalPages) {
@@ -589,6 +595,7 @@ bool BookReader::nextPage() {
 }
 
 bool BookReader::prevPage() {
+    _userMoved = true;   // позицію змінила людина — при закритті/сні її варто віддати серверу
     recordPageTurnTime();
     bool chapterChange = false;
     if (_currentPage > 0) {
@@ -627,6 +634,7 @@ void BookReader::updateReadingTime() {
 }
 
 void BookReader::jumpToChapter(int chapter, bool rememberHistory) {
+    _userMoved = true;   // позицію змінила людина — при закритті/сні її варто віддати серверу
     if (chapter < 0 || chapter >= _parser.getChapterCount()) return;
     if (rememberHistory) pushHistoryPoint();
     recordPageTurnTime();
@@ -653,6 +661,7 @@ void BookReader::restoreLocation(int chapter, int page) {
 }
 
 bool BookReader::jumpToBookProgressPercent(int percent, bool rememberHistory) {
+    _userMoved = true;   // позицію змінила людина — при закритті/сні її варто віддати серверу
     if (_parser.getChapterCount() <= 0) return false;
     if (percent < 0) percent = 0;
     if (percent > 100) percent = 100;
@@ -670,6 +679,7 @@ bool BookReader::jumpToBookProgressPercent(int percent, bool rememberHistory) {
 }
 
 bool BookReader::jumpToApproxBookPage(int page, bool rememberHistory) {
+    _userMoved = true;   // позицію змінила людина — при закритті/сні її варто віддати серверу
     int totalApproxPages = getApproxBookPageCount();
     if (totalApproxPages <= 0) return false;
     if (page < 1) page = 1;
@@ -727,6 +737,7 @@ void BookReader::removeBookmark(int idx) {
 }
 
 bool BookReader::jumpToBookmark(int idx) {
+    _userMoved = true;   // позицію змінила людина — при закритті/сні її варто віддати серверу
     if (idx < 0 || idx >= (int)_bookmarks.size()) return false;
     const Bookmark& bm = _bookmarks[idx];
     pushHistoryPoint();
@@ -742,6 +753,7 @@ bool BookReader::isCurrentPageBookmarked() const {
 }
 
 bool BookReader::goBackInHistory() {
+    _userMoved = true;   // позицію змінила людина — при закритті/сні її варто віддати серверу
     if (_history.empty()) return false;
     ReaderLocation loc = _history.back();
     _history.pop_back();
@@ -818,6 +830,10 @@ void BookReader::saveProgress() {
     // Reading statistics
     doc["reading_time_sec"] = _totalReadingTimeSec;
     doc["pages_read"] = _totalPagesRead;
+    if (_syncT > 0) {
+        doc["sync_t"] = _syncT;
+        doc["sync_q"] = _syncQuote;
+    }
 
     // Cache invalidation: record EPUB file size so stale cache is discarded
     // if the file is replaced.
@@ -880,6 +896,8 @@ void BookReader::loadProgress() {
     _lastReadOrder = doc["last_read"] | (uint32_t)0;
     _totalReadingTimeSec = doc["reading_time_sec"] | (uint32_t)0;
     _totalPagesRead = doc["pages_read"] | (uint32_t)0;
+    _syncT = doc["sync_t"] | 0.0;
+    _syncQuote = doc["sync_q"] | "";
 
     if (_currentChapter >= chapterCount) {
         _currentChapter = 0;
@@ -910,4 +928,98 @@ void BookReader::loadProgress() {
 
     Serial.printf("Progress loaded: ch%d pg%d, %d bookmarks\n",
                   _currentChapter, _currentPage, _bookmarks.size());
+}
+
+
+// ─── Спільна позиція (sync.cpp) ───────────────────────────────────
+
+static String utf8Cut(const String& s, int maxBytes) {
+    if ((int)s.length() <= maxBytes) return s;
+    int n = maxBytes;
+    while (n > 0 && ((uint8_t)s[n] & 0xC0) == 0x80) n--;
+    return s.substring(0, n);
+}
+
+String BookReader::pageQuote() const {
+    String q;
+    for (const auto& l : _currentPageLines) {
+        if (inline_image_is_marker(l) || inline_image_is_continuation(l)) continue;
+        String t = l;
+        t.trim();
+        if (!t.length()) continue;
+        if (q.length()) q += ' ';
+        q += t;
+        if (q.length() > 200) break;
+    }
+    return utf8Cut(q, 200);
+}
+
+bool BookReader::jumpToQuote(int spine, const String& quote) {
+    String q = utf8Cut(sync_squash(quote), 80);
+    if (q.length() < 16) return false;
+    if (spine < 0 || spine >= _parser.getChapterCount()) return false;
+    unsigned long t0 = millis();
+    if (spine != _currentChapter) {
+        _currentPage = 0;
+        loadChapter(spine);
+    }
+    File f = SD.open(_lineCachePath, FILE_READ);
+    if (!f) return false;
+    String all;
+    all.reserve(f.size());
+    std::vector<uint32_t> starts;
+    starts.reserve(_totalLines);
+    for (int i = 0; i < _totalLines && f.available(); i++) {
+        String line = f.readStringUntil('\n');
+        starts.push_back(all.length());
+        if (!inline_image_is_marker(line) && !inline_image_is_continuation(line)) all += sync_squash(line);
+        if ((i & 255) == 0) yield();
+    }
+    f.close();
+    int k = all.indexOf(q);
+    if (k < 0) k = all.indexOf(utf8Cut(q, 40));          // кінець цитати міг розійтись (лапки, переноси)
+    if (k < 0) {
+        Serial.printf("SYNC: цитату не знайдено в розділі %d\n", spine);
+        return false;
+    }
+    int line = (int)(std::upper_bound(starts.begin(), starts.end(), (uint32_t)k) - starts.begin()) - 1;
+    for (int p = 0; p < (int)_pages.size(); p++) {
+        if (line >= _pages[p].lineStart && line < _pages[p].lineEnd) { _currentPage = p; break; }
+    }
+    updatePageLines();
+    Serial.printf("SYNC: перехід — розділ %d, рядок %d, сторінка %d (%lu мс)\n", spine, line, _currentPage, millis() - t0);
+    return true;
+}
+
+bool BookReader::syncPull() {
+    int id = sync_book_id(_filepath);
+    if (id < 0) return false;
+    RemotePos r = sync_pull(id);
+    sync_wifi_off();
+    if (!r.ok || r.quote.length() == 0 || r.t <= _syncT + 3) return false;   // нового немає або це наш запис
+    bool moved = false;
+    if (sync_squash(r.quote) != sync_squash(_syncQuote)) {
+        moved = jumpToQuote(r.spine, r.quote);
+        Serial.printf("SYNC: позиція з «%s» новіша — %s\n", r.src.c_str(), moved ? "перейшов" : "не знайшов");
+    }
+    _syncT = r.t;
+    _syncQuote = r.quote;
+    saveProgress();
+    return moved;
+}
+
+void BookReader::syncPush() {
+    int id = sync_book_id(_filepath);
+    if (id < 0) return;
+    String q = pageQuote();
+    // Лише якщо людина гортала: інакше верх сторінки (раніше за мітку Кіри чи телефона) відкинув би їх назад
+    if (!_userMoved || sync_squash(q).length() < 16 || sync_squash(q) == sync_squash(_syncQuote)) return;
+    double t = sync_push(id, q, getApproxBookPercent() / 100.0f);
+    sync_wifi_off();
+    if (t > 0) {
+        _syncT = t;
+        _syncQuote = q;
+        _userMoved = false;
+        saveProgress();
+    }
 }

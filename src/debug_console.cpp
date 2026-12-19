@@ -102,6 +102,8 @@ static void cmd(const String& c, int appState) {
         Serial.printf("STRIP len=%u at=%d crc=%08x n=%u\n", (unsigned)t.length(), at,
                       (unsigned)esp_rom_crc32_le(0, (const uint8_t*)t.c_str(), t.length()), (unsigned)part.length());
         Serial.print(part); Serial.print("\nEND\n");
+    } else if (c.startsWith("rm ")) {            // rm <path> — видалити файл на SD
+        Serial.printf("RM %s\n", SD.remove(c.substring(3)) ? "OK" : "ERR");
     } else if (c.startsWith("ls ")) {
         File d = SD.open(c.substring(3));
         if (!d) { Serial.println("ERR"); return; }

@@ -1,3 +1,4 @@
+#include "home_server.h"
 #include "opds_client.h"
 #include "config.h"
 #include <WiFi.h>
@@ -301,16 +302,17 @@ std::vector<OpdsServer> opds_load_servers() {
     File f = SD.open(SERVERS_PATH, FILE_READ);
     if (!f) {
         // Create defaults
+        OpdsServer home;
+        home.name = "Домашня бібліотека";
+        home.baseUrl = HOME_OPDS_URL;
+        home.isDefault = true;
+        servers.push_back(home);
+
         OpdsServer gutenberg;
         gutenberg.name = "Project Gutenberg";
         gutenberg.baseUrl = "https://www.gutenberg.org/ebooks/search.opds/?sort_order=downloads";
-        gutenberg.isDefault = true;
+        gutenberg.isDefault = false;
         servers.push_back(gutenberg);
-
-        OpdsServer calibre;
-        calibre.name = "My Calibre";
-        calibre.isDefault = false;
-        servers.push_back(calibre);
 
         opds_save_servers(servers);
         return servers;
@@ -334,6 +336,23 @@ std::vector<OpdsServer> opds_load_servers() {
         s.isDefault = obj["isDefault"] | false;
         servers.push_back(s);
     }
+
+    // Домашня бібліотека (calibre-reader на zen4) — завжди першою; порожній «My Calibre» із заводських — геть
+    bool changed = false;
+    bool homeFirst = !servers.empty() && servers[0].baseUrl == HOME_OPDS_URL;
+    for (int i = (int)servers.size() - 1; i >= 0; i--) {
+        if (servers[i].baseUrl.length() == 0 || servers[i].baseUrl == HOME_OPDS_URL) {
+            servers.erase(servers.begin() + i);
+            if (!(homeFirst && i == 0)) changed = true;
+        }
+    }
+    OpdsServer home;
+    home.name = "Домашня бібліотека";
+    home.baseUrl = HOME_OPDS_URL;
+    home.isDefault = true;
+    for (auto& sv : servers) sv.isDefault = false;
+    servers.insert(servers.begin(), home);
+    if (changed || !homeFirst) opds_save_servers(servers);
 
     Serial.printf("OPDS: loaded %d servers\n", servers.size());
     return servers;

@@ -24,3 +24,6 @@ Thumbs.db
 
 # Debug / temp files
 test_sleep_images/
+
+# номер збірки (tools/fw_build.py)
+include/fw_build.h

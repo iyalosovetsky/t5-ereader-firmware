@@ -1,5 +1,7 @@
 #include "ota_update.h"
 #include "config.h"
+#include "home_server.h"
+#include "fw_build.h"
 
 #include <WiFi.h>
 #include <HTTPClient.h>
@@ -34,71 +36,35 @@ bool ota_is_update_newer(const String& latestTag) {
     return nPat > cPat;
 }
 
-// ─── GitHub release check ──────────────────────────────────────────
+// ─── Домашній сервер (calibre-reader /t5/firmware.json) ────────────
+// Раніше — GitHub Releases автора прошивки: «Перевірити» поставило б збірку без кирилиці.
+// firmware.json: {"build": <час збирання>, "version": "...", "size": N}; новіша — більший build.
 
 bool ota_check_for_update(String& latestVersion) {
     if (WiFi.status() != WL_CONNECTED) {
         Serial.println("OTA: WiFi not connected");
         return false;
     }
-
     HTTPClient http;
-    http.setUserAgent(String("T5EReader-ESP32-") + FIRMWARE_VERSION);
-    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-    http.setTimeout(15000);
-
-    if (!http.begin("https://api.github.com/repos/yetisoldier/t5-ereader-firmware/releases/latest")) {
-        Serial.println("OTA: HTTP begin failed");
-        return false;
-    }
-
+    http.setTimeout(10000);
+    if (!http.begin(String(HOME_SERVER) + "/t5/firmware.json")) return false;
     int code = http.GET();
     if (code != 200) {
-        Serial.printf("OTA: GitHub API returned %d\n", code);
+        Serial.printf("OTA: firmware.json → %d\n", code);
         http.end();
         return false;
     }
-
-    String payload = http.getString();
+    DynamicJsonDocument doc(1024);
+    DeserializationError err = deserializeJson(doc, http.getString());
     http.end();
-
-    // Parse JSON
-    DynamicJsonDocument doc(4096);
-    DeserializationError err = deserializeJson(doc, payload);
-    if (err) {
-        Serial.printf("OTA: JSON parse error: %s\n", err.c_str());
-        return false;
-    }
-
-    latestVersion = doc["tag_name"].as<String>();
-    if (latestVersion.length() == 0) {
-        Serial.println("OTA: no tag_name in response");
-        return false;
-    }
-
-    // Find firmware.bin in assets
-    _downloadUrl = "";
-    _downloadSize = 0;
-    JsonArray assets = doc["assets"].as<JsonArray>();
-    for (JsonObject asset : assets) {
-        String name = asset["name"].as<String>();
-        if (name == "firmware.bin") {
-            _downloadUrl = asset["browser_download_url"].as<String>();
-            _downloadSize = asset["size"] | 0;
-            break;
-        }
-    }
-
-    if (_downloadUrl.length() == 0) {
-        Serial.println("OTA: firmware.bin not found in assets");
-        return false;
-    }
-
-    Serial.printf("OTA: latest=%s, current=%s, url=%s, size=%u\n",
-                  latestVersion.c_str(), FIRMWARE_VERSION,
-                  _downloadUrl.c_str(), _downloadSize);
-
-    return ota_is_update_newer(latestVersion);
+    if (err) return false;
+    uint32_t build = doc["build"] | 0UL;
+    latestVersion = doc["version"].as<String>();
+    _downloadUrl = String(HOME_SERVER) + "/t5/firmware.bin";
+    _downloadSize = doc["size"] | 0;
+    Serial.printf("OTA: на сервері build %u (%s), у мене %lu (%s)\n", (unsigned)build, latestVersion.c_str(),
+                  FW_BUILD, FW_BUILD_DATE);
+    return build > FW_BUILD;
 }
 
 // ─── OTA install via esp_https_ota ─────────────────────────────────

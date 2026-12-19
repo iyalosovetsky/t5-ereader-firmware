@@ -1,3 +1,4 @@
+#include "fw_build.h"
 #include "ui_settings.h"
 #include "config.h"
 #include "../settings.h"
@@ -226,11 +227,11 @@ void ui_settings_draw(bool& settingsFromLibrary) {
             const char* resetLabel = "[ Скинути ]";
             display_draw_text(MARGIN_X, resetY, resetLabel, 3);
 
-            char verLabel[32];
+            char verLabel[80];
             if (FIRMWARE_VERSION[0] == 'v' || FIRMWARE_VERSION[0] == 'V') {
-                snprintf(verLabel, sizeof(verLabel), "Прошивка: %s", FIRMWARE_VERSION);
+                snprintf(verLabel, sizeof(verLabel), "Прошивка %s, %s", FIRMWARE_VERSION, FW_BUILD_DATE);
             } else {
-                snprintf(verLabel, sizeof(verLabel), "Прошивка: v%s", FIRMWARE_VERSION);
+                snprintf(verLabel, sizeof(verLabel), "Прошивка v%s, %s", FIRMWARE_VERSION, FW_BUILD_DATE);
             }
             int vw = display_text_width(verLabel);
             display_draw_text(W - MARGIN_X - vw, resetY + FONT_H + 4, verLabel, 8);

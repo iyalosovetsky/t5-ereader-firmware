@@ -43,12 +43,12 @@ static const int NUM_CATEGORIES = sizeof(GUTENBERG_CATEGORIES) / sizeof(GUTENBER
 static const int CATEGORY_ROW_H = 42;
 static int _categoryScroll = 0;           // first visible category index
 static const int CATEGORIES_VISIBLE = 4;  // how many fit on screen at once
+static bool _fetchPending = false;         // каталог вибраного сервера — після першого малювання
 static bool _showCategories = false;       // toggled by "Огляд" button
 
 static bool isGutenbergServer() {
     if (_state.serverIndex < 0 || _state.serverIndex >= (int)_servers.size()) return false;
-    return _servers[_state.serverIndex].isDefault &&
-           _servers[_state.serverIndex].baseUrl.indexOf("gutenberg.org") >= 0;
+    return _servers[_state.serverIndex].baseUrl.indexOf("gutenberg.org") >= 0;
 }
 
 static String gutenbergSearchUrl(const char* query) {
@@ -76,6 +76,9 @@ void opds_store_init() {
             break;
         }
     }
+    // Відкрити його каталог одразу: спершу намалювати «Завантаження…», тоді мережа (opds_store_draw)
+    _state.statusMsg = "Завантаження…";
+    _fetchPending = true;
 }
 
 OpdsStoreState& opds_store_state() { return _state; }
@@ -121,8 +124,13 @@ static String safeFilename(const String& title) {
             name.setCharAt(i, '_');
         }
     }
-    // Truncate to reasonable length
-    if (name.length() > 60) name = name.substring(0, 60);
+    // Truncate to reasonable length — by whole UTF-8 characters (Cyrillic is 2 bytes)
+    if (name.length() > 80) {
+        int n = 80;
+        while (n > 0 && ((uint8_t)name[n] & 0xC0) == 0x80) n--;
+        name = name.substring(0, n);
+        name.trim();
+    }
     return name + ".epub";
 }
 
@@ -141,6 +149,7 @@ static void fetchCurrentCatalog() {
     }
 
     String url = _state.currentUrl.length() > 0 ? _state.currentUrl : server.baseUrl;
+    Serial.printf("OPDS: каталог %s (Wi-Fi %d)\n", url.c_str(), (int)WiFi.status());
     _state.statusMsg = "Завантаження…";
     _state.entries.clear();
     _state.scrollOffset = 0;
@@ -155,12 +164,14 @@ static void fetchCurrentCatalog() {
             delay(250);
         }
         if (WiFi.status() != WL_CONNECTED) {
+            Serial.printf("OPDS: Wi-Fi «%s» не під'єдналось (стан %d)\n", s.wifiSSID.c_str(), (int)WiFi.status());
             _state.statusMsg = "Немає Wi-Fi";
             return;
         }
     }
 
     _state.entries = _client.fetchCatalog(url, server.username, server.password);
+    Serial.printf("OPDS: %d записів, помилка «%s»\n", (int)_state.entries.size(), _client.getLastError().c_str());
 
     if (_state.entries.empty()) {
         String err = _client.getLastError();
@@ -172,7 +183,7 @@ static void fetchCurrentCatalog() {
 
 // ─── Drawing ────────────────────────────────────────────────────────
 
-void opds_store_draw() {
+static void drawStore() {
     display_set_font_size(2);
     display_fill_screen(15);
 
@@ -202,7 +213,7 @@ void opds_store_draw() {
     int tabX = MARGIN;
     for (int i = 0; i < (int)_servers.size(); i++) {
         String label = _servers[i].name;
-        if (label.length() > 14) label = label.substring(0, 11) + "...";
+        while (label.length() > 3 && display_text_width(label.c_str()) > 190) label = text_shorten(label);
         int tw = display_text_width(label.c_str());
 
         if (i == _state.serverIndex) {
@@ -374,6 +385,15 @@ void opds_store_draw() {
     display_update_fast();
 }
 
+void opds_store_draw() {
+    drawStore();
+    if (_fetchPending) {               // щойно відкрили каталог: «Завантаження…» уже на екрані
+        _fetchPending = false;
+        fetchCurrentCatalog();
+        drawStore();
+    }
+}
+
 // ─── Touch handling ─────────────────────────────────────────────────
 
 void opds_store_handle_touch(int x, int y) {
@@ -404,16 +424,14 @@ void opds_store_handle_touch(int x, int y) {
         int tabX = MARGIN;
         for (int i = 0; i < (int)_servers.size(); i++) {
             String label = _servers[i].name;
-            if (label.length() > 14) label = label.substring(0, 11) + "...";
+            while (label.length() > 3 && display_text_width(label.c_str()) > 190) label = text_shorten(label);
             int tw = display_text_width(label.c_str());
             if (x >= tabX - 4 && x < tabX + tw + 20) {
-                if (i != _state.serverIndex) {
-                    _state.serverIndex = i;
-                    _state.currentUrl = "";
-                    _state.navStack.clear();
-                    _showCategories = false;
-                    fetchCurrentCatalog();
-                }
+                _state.serverIndex = i;      // та сама вкладка — оновити каталог
+                _state.currentUrl = "";
+                _state.navStack.clear();
+                _showCategories = false;
+                fetchCurrentCatalog();
                 return;
             }
             tabX += tw + 24;
@@ -509,6 +527,13 @@ void opds_store_handle_touch(int x, int y) {
             } else if (e.acquisitionUrl.length() > 0) {
                 // Download EPUB
                 String filename = safeFilename(e.title);
+                // Домашня бібліотека: номер книжки в Calibre — на початку імені файлу,
+                // за ним синхронізується позиція (sync_book_id)
+                int bi = e.acquisitionUrl.indexOf("/t5/book/");
+                if (bi >= 0) {
+                    int id = e.acquisitionUrl.substring(bi + 9).toInt();
+                    if (id > 0) filename = String(id) + " " + filename;
+                }
                 String targetPath = String(BOOKS_DIR) + "/" + filename;
 
                 // Check if already on device
