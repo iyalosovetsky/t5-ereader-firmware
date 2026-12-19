@@ -1,5 +1,7 @@
 #include "epub.h"
 #include "miniz.h"
+#include <esp_rom_crc.h>
+#include <SD.h>
 #define z_stream     mz_stream
 #define Z_OK         MZ_OK
 #define Z_STREAM_END MZ_STREAM_END
@@ -319,7 +321,150 @@ bool EpubParser::open(const char* filepath) {
     close();
     if (!_zip.open(filepath)) return false;
     if (!parseContainer()) { close(); return false; }
+    // ключ книжки для кешу тексту: шлях і розмір (як у кешу рядків)
+    File bf = SD.open(filepath, FILE_READ);
+    uint32_t sz = bf ? (uint32_t)bf.size() : 0;
+    if (bf) bf.close();
+    uint32_t k = esp_rom_crc32_le(0, (const uint8_t*)filepath, strlen(filepath));
+    k = esp_rom_crc32_le(k, (const uint8_t*)&sz, sizeof sz);
+    char key[12];
+    snprintf(key, sizeof key, "%08x", (unsigned)k);
+    _bookKey = key;
+    loadVirtualChapters();
     return true;
+}
+
+// ─── Частини великих документів (один раз, кеш /books/.textcache) ─────
+// Однофайловий EPUB (уся книжка в одному XHTML на 1 МБ, як «Артеміда» з Calibre) верстався цілком: 12–17 с
+// при кожній новій верстці. Великий документ один раз розбираємо в текст (spineText), пишемо в
+// <ключ>_s<N>.txt і ріжемо на частини ~SPLIT_PART байтів по межах абзаців; читалка бачить їх як розділи.
+
+static const char* TEXT_CACHE_DIR = "/books/.textcache";
+static const uint32_t SPLIT_XHTML = 250000;     // документ, більший за це (розпакований), ділимо
+static const uint32_t SPLIT_PART = 120000;      // байтів тексту в частині (~60 тис. літер кирилицею)
+static const uint32_t VMAP_MAGIC = 0x31504D56;  // "VMP1"
+
+String EpubParser::textCachePath(int spine) const {
+    return String(TEXT_CACHE_DIR) + "/" + _bookKey + "_s" + String(spine) + ".txt";
+}
+
+String EpubParser::vmapPath() const { return String(TEXT_CACHE_DIR) + "/" + _bookKey + ".vmap"; }
+
+bool EpubParser::loadVirtualChapters() {
+    _virt.clear();
+    File f = SD.open(vmapPath(), FILE_READ);
+    if (!f) return false;
+    uint32_t hdr[2];
+    bool ok = f.read((uint8_t*)hdr, sizeof hdr) == sizeof hdr && hdr[0] == VMAP_MAGIC && hdr[1] < 20000;
+    for (uint32_t i = 0; ok && i < hdr[1]; i++) {
+        VChapter c;
+        ok = f.read((uint8_t*)&c, sizeof c) == sizeof c && c.spine >= 0 && c.spine < (int32_t)_spine.size();
+        if (ok) _virt.push_back(c);
+    }
+    f.close();
+    if (!ok) _virt.clear();
+    return ok;
+}
+
+bool EpubParser::needsSplit() {
+    if (!_virt.empty()) return false;
+    for (const auto& sp : _spine) {
+        uint32_t crc = 0, cs = 0, us = 0; uint16_t m = 0;
+        if (_zip.getFileSignature(sp.href.c_str(), crc, cs, us, m) && us > SPLIT_XHTML) return true;
+    }
+    return false;
+}
+
+bool EpubParser::prepareSplit() {
+    if (!SD.exists(TEXT_CACHE_DIR)) SD.mkdir(TEXT_CACHE_DIR);
+    std::vector<VChapter> virt;
+    for (int s = 0; s < (int)_spine.size(); s++) {
+        uint32_t crc = 0, cs = 0, us = 0; uint16_t m = 0;
+        if (!_zip.getFileSignature(_spine[s].href.c_str(), crc, cs, us, m) || us <= SPLIT_XHTML) {
+            virt.push_back({ (int32_t)s, 0, 0 });
+            continue;
+        }
+        String text = spineText(s);
+        uint32_t len = text.length();
+        File f = SD.open(textCachePath(s), FILE_WRITE);
+        if (!f || f.write((const uint8_t*)text.c_str(), len) != len) {
+            if (f) f.close();
+            return false;
+        }
+        f.close();
+        uint32_t pos = 0, parts = 0;
+        while (pos < len) {
+            uint32_t end = min(len, pos + SPLIT_PART);
+            if (end < len) {                          // межа — кінець абзацу (\n) після позначки, недалеко
+                int nl = text.indexOf('\n', end);
+                end = (nl >= 0 && (uint32_t)nl - end < 30000) ? (uint32_t)nl + 1 : end;
+                while (end < len && ((uint8_t)text[end] & 0xC0) == 0x80) end++;   // не посеред літери
+            }
+            virt.push_back({ (int32_t)s, pos, end - pos });
+            pos = end;
+            parts++;
+        }
+        Serial.printf("EPUB: документ %d (%u Б тексту) → %u частин\n", s, (unsigned)len, (unsigned)parts);
+        yield();
+    }
+    File f = SD.open(vmapPath(), FILE_WRITE);
+    if (!f) return false;
+    uint32_t hdr[2] = { VMAP_MAGIC, (uint32_t)virt.size() };
+    bool ok = f.write((const uint8_t*)hdr, sizeof hdr) == sizeof hdr;
+    for (const auto& c : virt) ok = ok && f.write((const uint8_t*)&c, sizeof c) == sizeof c;
+    f.close();
+    if (!ok) { SD.remove(vmapPath()); return false; }
+    _virt = virt;
+    return true;
+}
+
+int EpubParser::getChapterCount() const { return _virt.empty() ? (int)_spine.size() : (int)_virt.size(); }
+
+int EpubParser::spineOfChapter(int v) const {
+    if (_virt.empty()) return v;
+    return (v >= 0 && v < (int)_virt.size()) ? _virt[v].spine : -1;
+}
+
+int EpubParser::firstChapterOfSpine(int s) const {
+    if (_virt.empty()) return s;
+    for (int i = 0; i < (int)_virt.size(); i++) if (_virt[i].spine == s) return i;
+    return -1;
+}
+
+bool EpubParser::isSplitSpine(int s) const {
+    for (const auto& c : _virt) if (c.spine == s && c.len > 0) return true;
+    return false;
+}
+
+String EpubParser::getChapterText(int v) {
+    if (_virt.empty()) return spineText(v);
+    if (v < 0 || v >= (int)_virt.size()) return "";
+    const VChapter& c = _virt[v];
+    if (c.len == 0) return spineText(c.spine);
+    File f = SD.open(textCachePath(c.spine), FILE_READ);
+    if (!f || !f.seek(c.off)) { if (f) f.close(); return ""; }
+    char* b = (char*)ps_malloc(c.len + 1);
+    if (!b) { f.close(); return ""; }
+    size_t n = f.read((uint8_t*)b, c.len);
+    f.close();
+    b[n] = 0;
+    String out(b);
+    free(b);
+    return out;
+}
+
+String EpubParser::getChapterHtml(int v) { return spineHtml(spineOfChapter(v)); }
+
+String EpubParser::resolveChapterAssetPath(int v, const String& relativePath) {
+    return spineAssetPath(spineOfChapter(v), relativePath);
+}
+
+String EpubParser::getChapterTitle(int v) {
+    int s = spineOfChapter(v);
+    String t = spineTitle(s);
+    int k = v - firstChapterOfSpine(s);
+    if (isSplitSpine(s)) t += " (" + String(k + 1) + ")";
+    return t;
 }
 
 void EpubParser::close() {
@@ -332,6 +477,8 @@ void EpubParser::close() {
     _toc.clear();
     _coverImagePath = "";
     _chapterTitleCache.clear();
+    _virt.clear();
+    _bookKey = "";
 }
 
 bool EpubParser::parseContainer() {
@@ -714,7 +861,8 @@ String EpubParser::getTocLabel(int index) const {
 
 int EpubParser::getTocChapterIndex(int index) const {
     if (index < 0 || index >= (int)_toc.size()) return -1;
-    return _toc[index].chapterIndex;
+    int s = _toc[index].chapterIndex;
+    return s < 0 ? s : firstChapterOfSpine(s);
 }
 
 String EpubParser::resolveRelativePath(const String& base, const String& relative) const {
@@ -731,7 +879,7 @@ String EpubParser::resolveRelativePath(const String& base, const String& relativ
     return result;
 }
 
-String EpubParser::getChapterText(int index) {
+String EpubParser::spineText(int index) {
     if (index < 0 || index >= (int)_spine.size()) return "";
 
     Serial.printf("EPUB: reading chapter %d: %s (heap: %d)\n",
@@ -766,7 +914,7 @@ String EpubParser::getChapterText(int index) {
                 int end = text.indexOf('\x01', pos + 5);
                 if (end > pos) {
                     String relPath = text.substring(pos + 5, end);
-                    String absPath = resolveChapterAssetPath(index, relPath);
+                    String absPath = spineAssetPath(index, relPath);
                     resolved += '\x01';
                     resolved += "IMG|";
                     resolved += absPath;
@@ -783,7 +931,7 @@ String EpubParser::getChapterText(int index) {
     return text;
 }
 
-String EpubParser::getChapterHtml(int index) {
+String EpubParser::spineHtml(int index) {
     if (index < 0 || index >= (int)_spine.size()) return "";
 
     size_t size;
@@ -811,7 +959,7 @@ String EpubParser::getAssetSignature(const String& zipPath) {
            String(uncompressedSize, HEX) + ":" + String(compressionMethod, HEX);
 }
 
-String EpubParser::resolveChapterAssetPath(int chapterIndex, const String& relativePath) {
+String EpubParser::spineAssetPath(int chapterIndex, const String& relativePath) {
     if (chapterIndex < 0 || chapterIndex >= (int)_spine.size()) return relativePath;
     String chapterPath = _spine[chapterIndex].href;
     int lastSlash = chapterPath.lastIndexOf('/');
@@ -819,7 +967,7 @@ String EpubParser::resolveChapterAssetPath(int chapterIndex, const String& relat
     return resolveRelativePath(chapterBase, relativePath);
 }
 
-String EpubParser::getChapterTitle(int index) {
+String EpubParser::spineTitle(int index) {
     if (index < 0 || index >= (int)_spine.size()) return "";
 
     if (index < (int)_chapterTitleCache.size() && _chapterTitleCache[index].length() > 0) {

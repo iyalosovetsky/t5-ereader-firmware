@@ -59,7 +59,7 @@ public:
 
     const String& getTitle() const { return _title; }
     const String& getAuthor() const { return _author; }
-    int getChapterCount() const { return _spine.size(); }
+    int getChapterCount() const;          // розділи для читалки: частини великих документів (див. prepareSplit)
     String getChapterText(int index);
     String getChapterHtml(int index);
     String getChapterTitle(int index);
@@ -73,6 +73,13 @@ public:
     uint8_t* readAsset(const String& zipPath, size_t* outSize);
     bool extractAssetToFile(const String& zipPath, const String& outPath, size_t* outSize);
     String getAssetSignature(const String& zipPath);
+    // Великі документи spine → частини (кеш /books/.textcache, один раз на книжку)
+    bool needsSplit();
+    bool prepareSplit();
+    int spineOfChapter(int chapter) const;
+    int firstChapterOfSpine(int spine) const;
+    bool isSplitSpine(int spine) const;
+    const String& bookKey() const { return _bookKey; }
     String resolveChapterAssetPath(int chapterIndex, const String& relativePath);
 
     // Chapter title cache access for progress JSON persistence
@@ -80,6 +87,16 @@ public:
     void setChapterTitleCache(const std::vector<String>& titles);
 
 private:
+    struct VChapter { int32_t spine; uint32_t off; uint32_t len; };   // len 0 — документ цілком
+    std::vector<VChapter> _virt;
+    String _bookKey;
+    String textCachePath(int spine) const;
+    String vmapPath() const;
+    bool loadVirtualChapters();
+    String spineText(int spine);
+    String spineHtml(int spine);
+    String spineTitle(int spine);
+    String spineAssetPath(int spine, const String& relativePath);
     ZipReader _zip;
     String _title;
     String _author;

@@ -55,6 +55,14 @@ bool BookReader::openBook(const char* filepath) {
     _title = _parser.getTitle();
     _author = _parser.getAuthor();
 
+    // Великий документ (однофайловий EPUB) — один раз на частини (кеш /books/.textcache)
+    if (_parser.needsSplit()) {
+        unsigned long t0 = millis();
+        progress("Готую книжку (один раз)", -1);
+        bool ok = _parser.prepareSplit();
+        Serial.printf("TIMING split: %s, %lums, розділів %d\n", ok ? "ok" : "ПОМИЛКА", millis() - t0, _parser.getChapterCount());
+    }
+
     recalculateLayout();
     debug_trace_mark("reader:openBook:after_layout");
     _pageTurnsSinceSave = 0;
@@ -310,7 +318,7 @@ String BookReader::readLineFromCache(int lineIndex) {
 // extraction and wrapping (a 1 MB chapter: ~12 s → well under 1 s).
 
 static const uint32_t LINE_INDEX_MAGIC = 0x3149434C;   // "LCI1"
-static const uint32_t LINE_CACHE_VERSION = 2;          // bump when wrapping changes
+static const uint32_t LINE_CACHE_VERSION = 3;          // bump when wrapping changes (3: розділи — частини великих документів)
 
 String BookReader::lineCacheBase(int chapter) {
     const Settings& s = settings_get();
@@ -971,8 +979,18 @@ String BookReader::pageQuote() const {
 bool BookReader::jumpToQuote(int spine, const String& quote) {
     String q = utf8Cut(sync_squash(quote), 80);
     if (q.length() < 16) return false;
-    if (spine < 0 || spine >= _parser.getChapterCount()) return false;
+    if (spine < 0 || spine >= (int)_parser.getSpine().size()) return false;
     unsigned long t0 = millis();
+    // spine — номер документа на сервері; у плати великий документ може бути поділено на частини
+    int chapter = _parser.firstChapterOfSpine(spine);
+    if (_parser.isSplitSpine(spine)) {
+        String q40 = utf8Cut(q, 40);
+        for (int v = chapter; v < _parser.getChapterCount() && _parser.spineOfChapter(v) == spine; v++) {
+            if (sync_squash(_parser.getChapterText(v)).indexOf(q40) >= 0) { chapter = v; break; }
+        }
+    }
+    if (chapter < 0) return false;
+    spine = chapter;
     if (spine != _currentChapter) {
         _currentPage = 0;
         loadChapter(spine);

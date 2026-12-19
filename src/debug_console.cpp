@@ -11,6 +11,7 @@
 #include "soc/usb_serial_jtag_struct.h"
 
 void debug_dump_page();
+void debug_open(const String& path);   // main.cpp
 void debug_jump(int spine, const String& quote);   // main.cpp
 void debug_print_resets();   // main.cpp
 bool usb_host_active();   // main.cpp: current reader page lines
@@ -114,6 +115,8 @@ static void cmd(const String& c, int appState) {
         Serial.println("HANGTEST");
         wd_beat("hangtest");
         for (;;) delay(1000);
+    } else if (c.startsWith("open ")) {           // open <шлях> — відкрити книжку (і схованого дубліката)
+        debug_open(c.substring(5));
     } else if (c == "resets") {
         debug_print_resets();
         Serial.println("END");

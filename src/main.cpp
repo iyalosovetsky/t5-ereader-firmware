@@ -361,7 +361,8 @@ static void openingProgress(const char* stage, int pct, bool canStart) {
     if (!stage || (!_progShown && !canStart)) return;
     unsigned long now = millis();
     bool newStage = _progStage != stage;
-    if (_progShown && !newStage && now - _progLast < 700) return;
+    // оновлення e-paper саме займає ~0,9 с і блокує роботу — не частіше ніж раз на 2,5 с
+    if (_progShown && !newStage && now - _progLast < 2500) return;
     display_push_font();
     if (!_progShown) {
         display_fill_screen(15);
@@ -1007,6 +1008,12 @@ void debug_jump(int spine, const String& quote) {
     bool ok = reader.jumpToQuote(spine, quote);
     Serial.printf("JUMP %s %lums page=%d\n", ok ? "OK" : "FAIL", millis() - t0, reader.getCurrentPage());
     needsRedraw = true;
+}
+
+void debug_open(const String& path) {
+    bool ok = reader.openBook(path.c_str());
+    if (ok) { appState = STATE_READER; needsRedraw = true; }
+    Serial.printf("OPEN %s %s\n", ok ? "OK" : "FAIL", path.c_str());
 }
 
 void debug_dump_page() {
