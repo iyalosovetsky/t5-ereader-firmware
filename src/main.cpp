@@ -27,6 +27,7 @@
 #include "ui/ui_search.h"
 #include "ui/ui_status.h"
 #include <Wire.h>
+#include <esp_timer.h>
 #include "calibre_index.h"
 #include <WiFi.h>
 #include <Preferences.h>
@@ -123,6 +124,11 @@ static RTC_DATA_ATTR int32_t _sleepWant = 0;     // скільки справж�
 static const int SLEEP_CLOCK_PERIOD = 600;
 static RTC_DATA_ATTR uint16_t _clockTicks = 0;       // скільки разів оновлено в цьому сні (журнал на пробудженні)
 static RTC_DATA_ATTR uint16_t _clockTickMs = 0;      // скільки тривало останнє (без старту ROM)
+static RTC_DATA_ATTR char     _armWhy = '-';         // як засинали востаннє: k — з годинником, v — час невідомий, b — батарея, d — dsleep
+static RTC_DATA_ATTR int32_t  _armWantSec = 0;
+static RTC_DATA_ATTR int32_t  _tickActual = 0;       // скільки справжніх секунд минуло до останнього оновлення
+static RTC_DATA_ATTR int32_t  _tickAt = 0;           // коли було останнє оновлення (UTC)
+static uint16_t _prevTicks = 0;                      // підсумок минулого сну — для консолі sleepstat
 static RTC_DATA_ATTR uint16_t _clockTestPeriod = 0;  // консоль dsleep -N: перевірка без очікування 10 хв
 static RTC_DATA_ATTR uint8_t  _clockTestLeft = 0;
 static uint32_t _dsleepTimerSec = 0;      // консоль dsleep N: прокинутись таймером за N с (перевірка пробудження)
@@ -836,10 +842,10 @@ static void enterDeepSleep(bool triggeredByButton) {
         delay(50);  // Brief settle time
     }
 
-    // Only flush Serial if USB is connected (avoid blocking when disconnected)
+    // Без Serial.flush(): коли кабель у комп'ютері, а порт ніхто не читає, HWCDC::flush чекає вічно —
+    // плата не засинає й не реагує на кнопку (так було 2026-12-20 з пробудженням годинника).
     if (Serial) {
         Serial.println("Sleep: showing sleep image...");
-        Serial.flush();
     }
 
     // Show sleep image (or default screen if no images found)
@@ -847,7 +853,6 @@ static void enterDeepSleep(bool triggeredByButton) {
     
     if (Serial) {
         Serial.println("Sleep: display updated");
-        Serial.flush();
     }
 
     delay(50);  // Brief settle time
@@ -858,8 +863,9 @@ static void enterDeepSleep(bool triggeredByButton) {
 // Скільки секунд таймера до наступного оновлення годинника в сні (0 — без таймера): межа 10 хв + 20 с,
 // щоб навіть із похибкою таймера прокинутись уже в «нову» хвилину.
 static uint64_t clockSleepUs() {
-    if (!clock_valid()) return 0;
-    if (battery_percent() <= 3) return 0;               // останні краплі — не будити
+    if (!clock_valid()) { _armWhy = 'v'; return 0; }
+    if (battery_percent() <= 3) { _armWhy = 'b'; return 0; }   // останні краплі — не будити
+    _armWhy = 'k';
     time_t now = time(nullptr);
     int32_t want = (int32_t)((now / SLEEP_CLOCK_PERIOD + 1) * SLEEP_CLOCK_PERIOD + 20 - now);
     if (want < 60) want += SLEEP_CLOCK_PERIOD;
@@ -880,19 +886,20 @@ static void armAndDeepSleep() {
     if (_dsleepTimerSec) {
         esp_sleep_enable_timer_wakeup((uint64_t)_dsleepTimerSec * 1000000ULL);
         _timerWake = 2;
+        _armWhy = 'd';
     } else if (_clockTestPeriod && _clockTestLeft == 0) {     // перевірка скінчилась — повне пробудження
         _clockTestPeriod = 0;
         esp_sleep_enable_timer_wakeup(3000000ULL);
         _timerWake = 2;
     } else if (uint64_t us = clockSleepUs()) {
         if (_clockTestLeft) _clockTestLeft--;
+        _armWantSec = _sleepWant;
         esp_sleep_enable_timer_wakeup(us);
         _timerWake = 1;
         if (Serial) Serial.printf("Sleep: годинник — за %ld с (таймер ×%.4f)\n", (long)_sleepWant, _rcScale);
     }
     if (Serial) {
         Serial.println("Sleep: entering deep sleep now");
-        Serial.flush();
     }
     delay(20);
     gpio_pullup_en((gpio_num_t)BUTTON_PIN);
@@ -903,8 +910,23 @@ static void armAndDeepSleep() {
 
 // Пробудження годинника: час із PCF8563, підлаштувати таймер, перемалювати лише смугу вгорі — і назад у сон.
 // Без SD, Wi-Fi, сенсора й сторожа: близько секунди.
+// Запобіжник: що б не зависло під час оновлення годинника — за 10 с плата однаково засинає (кнопка й таймер діють)
+static void tickDeadline(void*) {
+    esp_deep_sleep_start();
+}
+
 static void sleepClockTick() {
     unsigned long t0 = millis();
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+    esp_sleep_enable_ext1_wakeup(1ULL << BUTTON_PIN, ESP_EXT1_WAKEUP_ALL_LOW);
+    esp_sleep_enable_timer_wakeup((uint64_t)SLEEP_CLOCK_PERIOD * 1000000ULL);
+    {
+        esp_timer_create_args_t a = {};
+        a.callback = tickDeadline;
+        a.name = "tickdl";
+        esp_timer_handle_t h;
+        if (esp_timer_create(&a, &h) == ESP_OK) esp_timer_start_once(h, 10 * 1000000ULL);
+    }
     pinMode(BUTTON_PIN, INPUT_PULLUP);
     Wire.begin(TOUCH_SDA, TOUCH_SCL);
     bool rtc = clock_from_rtc();
@@ -914,6 +936,7 @@ static void sleepClockTick() {
             float measured = (float)_sleepWant * _rcScale / (float)actual;
             _rcScale = constrain(0.6f * _rcScale + 0.4f * measured, 0.8f, 1.25f);
         }
+        _tickActual = actual;
         Serial.printf("Clock tick: хотіли %ld с, минуло %ld с → таймер ×%.4f\n", (long)_sleepWant, (long)actual, _rcScale);
     }
     battery_init();
@@ -921,6 +944,7 @@ static void sleepClockTick() {
     ui_sleep_bar_draw();
     display_update_reader_body(0, 0, display_width(), ui_sleep_bar_height(), true);
     _clockTicks++;
+    _tickAt = (int32_t)time(nullptr);
     _clockTickMs = (uint16_t)min(millis(), 65535UL);  // від старту програми до сну
     Serial.printf("Clock tick: %lu мс\n", millis() - t0);
     armAndDeepSleep();
@@ -993,8 +1017,8 @@ void setup() {
     bool wakingFromSleep = (wakeReason == ESP_SLEEP_WAKEUP_EXT1 ||
                             wakeReason == ESP_SLEEP_WAKEUP_TIMER);
     Serial.printf("Wakeup cause: %d (fromSleep=%d)\n", (int)wakeReason, wakingFromSleep);
-    if (_clockTicks) {
-        Serial.printf("Годинник у сні: оновлень %u, останнє — %u мс, таймер ×%.4f\n", _clockTicks, _clockTickMs, _rcScale);
+    if (wakeReason != ESP_SLEEP_WAKEUP_TIMER || _timerWake != 1) {   // повне пробудження: підсумок сну — у sleepstat
+        _prevTicks = _clockTicks;
         _clockTicks = 0;
     }
     // Холодний старт (RST, увімкнення) з відкритою книжкою — так само одразу в книжку, без гнома
@@ -1300,6 +1324,13 @@ void debug_sd_drop(int holdSec, int fakeStatus) {
     updateFilteredIndices();
     appState = STATE_LIBRARY;
     needsRedraw = true;
+}
+
+void debug_sleep_stat() {
+    time_t now = time(nullptr);
+    Serial.printf("SLEEPSTAT armed=%c want=%lds ticks=%u lastTick=%lds ago actual=%lds tickMs=%u scale=%.4f wake=%d\n",
+                  _armWhy, (long)_armWantSec, _prevTicks, _tickAt ? (long)(now - _tickAt) : -1L, (long)_tickActual,
+                  _clockTickMs, _rcScale, (int)esp_sleep_get_wakeup_cause());
 }
 
 void debug_deep_sleep(int sec) {

@@ -26,6 +26,7 @@ void debug_jump(int spine, const String& quote);   // main.cpp
 void debug_print_resets();   // main.cpp
 void debug_deep_sleep(int sec);   // main.cpp
 void debug_splash(bool on, bool sleepView = false);       // main.cpp
+void debug_sleep_stat();       // main.cpp
 bool usb_host_active();   // main.cpp: current reader page lines
 
 extern "C" volatile uint32_t epd_i2s_timeouts, epd_rmt_timeouts, epd_task_fails, epd_frame_timeouts;
@@ -252,6 +253,8 @@ static void cmd(const String& c, int appState) {
         if (lba) ok &= sd_write_raw(pdrv, sec, lba) && sd_write_raw(pdrv, sec, lba + 6);
         sdcard_uninit(pdrv);
         Serial.printf("SDWIPE %s mbr0 vbr=%u\n", ok ? "OK" : "ERR", (unsigned)lba);
+    } else if (c == "sleepstat") {              // підсумок минулого сну: чи ставився таймер годинника, скільки оновлень
+        debug_sleep_stat();
     } else if (c == "art") {                    // art — малюнки Кіри для сну зараз (не чекаючи 6 год)
         Serial.printf("ART %s\n", sync_art_async(8) ? "START" : "BUSY");
     } else if (c == "state") {
