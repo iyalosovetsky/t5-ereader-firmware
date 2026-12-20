@@ -15,6 +15,7 @@
 #include <xtensa/core-macros.h>
 
 #include <string.h>
+#include <esp_rom_sys.h>     // esp_rom_delay_us — плавне вмикання PWR_EN
 
 /******************************************************************************/
 /***        macro definitions                                               ***/
@@ -82,14 +83,14 @@ inline static void IRAM_ATTR push_cfg_bit(bool bit)
     fast_gpio_set_hi(CFG_CLK);
 }
 
-static void IRAM_ATTR push_cfg(epd_config_register_t *cfg)
+static void IRAM_ATTR push_cfg_raw(epd_config_register_t *cfg, bool pwr_en)
 {
     fast_gpio_set_lo(CFG_STR);
 
     // push config bits in reverse order
     push_cfg_bit(cfg->ep_output_enable);
     push_cfg_bit(cfg->ep_mode);
-    push_cfg_bit(cfg->ep_scan_direction);
+    push_cfg_bit(pwr_en);
     push_cfg_bit(cfg->ep_stv);
 
     push_cfg_bit(cfg->neg_power_enable);
@@ -98,6 +99,29 @@ static void IRAM_ATTR push_cfg(epd_config_register_t *cfg)
     push_cfg_bit(cfg->ep_latch_enable);
 
     fast_gpio_set_hi(CFG_STR);
+}
+
+/*
+ * Screen-4.7-S3 V2.4: біт ep_scan_direction (вихід QP5 74HCT4094) — це PWR_EN. Через Q2 він
+ * відкриває разом Q4 (3V3 панелі й підвищувача від VDD3V3) і Q3 (VBAT ↔ вхід LDO). Без акумулятора
+ * на VBAT лише розряджені конденсатори виходу зарядки: різке ввімкнення Q3 скидає вхід LDO
+ * (≈4.7 В від USB) — BROWNOUT. Тож вмикаємо імпульсами, що поступово довшають: конденсатори
+ * доходять до напруги порціями, а LDO між імпульсами встигає відновитись.
+ */
+static bool pwr_en_state = false;
+
+static void IRAM_ATTR push_cfg(epd_config_register_t *cfg)
+{
+    if (cfg->ep_scan_direction && !pwr_en_state) {
+        for (int i = 1; i <= 60; i++) {
+            push_cfg_raw(cfg, true);
+            esp_rom_delay_us(i);
+            push_cfg_raw(cfg, false);
+            esp_rom_delay_us(200);
+        }
+    }
+    pwr_en_state = cfg->ep_scan_direction;
+    push_cfg_raw(cfg, cfg->ep_scan_direction);
 }
 
 
