@@ -31,6 +31,8 @@ static const int NUM_SLEEP_OPTIONS = 5;
 static const int refreshOptions[] = {1, 2, 4, 6, 10};
 static const int NUM_REFRESH_OPTIONS = 5;
 
+static String s_cacheMsg;     // «Стерто N ф.» після очищення кешу — до виходу з налаштувань
+
 // ─── Helpers ────────────────────────────────────────────────────────
 
 static int findSleepIdx() {
@@ -198,6 +200,14 @@ void ui_settings_draw(bool& settingsFromLibrary) {
         display_draw_text(W - MARGIN_X - otaw, y + FONT_H - 4, otaLabel, 3);
         display_draw_hline(MARGIN_X, y + SETTINGS_ROW_H - 4, W - MARGIN_X * 2, 12);
         y += SETTINGS_ROW_H;
+
+        // Кеш книжок: стерти розкладені розділи, частини й мініатюри — розберуться наново (важіль на «криві» кеші)
+        display_draw_text(labelX, y + FONT_H - 4, "Кеш книжок", 0);
+        String ccLabel = s_cacheMsg.length() ? s_cacheMsg : String("[ Очистити ]");
+        int ccw = display_text_width(ccLabel.c_str());
+        display_draw_text(W - MARGIN_X - ccw, y + FONT_H - 4, ccLabel.c_str(), s_cacheMsg.length() ? 6 : 3);
+        display_draw_hline(MARGIN_X, y + SETTINGS_ROW_H - 4, W - MARGIN_X * 2, 12);
+        y += SETTINGS_ROW_H;
     }
 
     // Lower gap: page navigation + reset/version in lower gap
@@ -265,6 +275,7 @@ void ui_settings_draw(bool& settingsFromLibrary) {
 AppState ui_settings_touch(int x, int y, BookReader& reader, void (*enterSleepCb)()) {
     // Footer → back
     if (y > H - FOOTER_HEIGHT) {
+        s_cacheMsg = "";
         settings_save();
         // If we were reading a book, go back to reader, otherwise library
         if (reader.getTitle().length() > 0) {
@@ -287,7 +298,7 @@ AppState ui_settings_touch(int x, int y, BookReader& reader, void (*enterSleepCb
     // Determine which row was tapped
     int row = (y - rowY) / SETTINGS_ROW_H;
     bool rightSide = (x > W / 2);
-    int rowCount = settingsPage == 0 ? 9 : 7;
+    int rowCount = settingsPage == 0 ? 9 : 8;
 
     if (row >= 0 && row < rowCount) {
         if (settingsPage == 0) {
@@ -373,6 +384,16 @@ AppState ui_settings_touch(int x, int y, BookReader& reader, void (*enterSleepCb
                     break;
                 case 6: // Firmware Update
                     return STATE_OTA_CHECK;
+                case 7: { // Кеш книжок — стерти; відкриту книжку відкрити наново на тому ж тексті
+                    String path = reader.getFilepath();
+                    String top = reader.pageQuote();
+                    int n = reader.clearAllCaches();
+                    cover_cache_clear();
+                    if (path.length() && reader.openBook(path.c_str()) && !reader.pageStartsWith(top))
+                        reader.restoreByQuote(top);
+                    s_cacheMsg = "Стерто " + String(n) + " ф.";
+                    break;
+                }
 
             }
         }

@@ -86,6 +86,13 @@ static void cmd(const String& c, int appState) {
         if (!f) { Serial.println("HEAD ERR"); return; }
         f.seek(off); static uint8_t buf[4096]; n = f.read(buf, min(n, (long)sizeof buf)); f.close();
         Serial.printf("HEAD %ld\n", n); Serial.write(buf, n); Serial.print("\nEND\n");
+    } else if (c.startsWith("zipverify ")) {     // zipverify <epub> — кожен запис розпакувати й звірити CRC32
+        ZipReader z;
+        String bad;
+        unsigned long t0 = millis();
+        bool ok = z.open(c.substring(10).c_str()) && z.verifyAll(bad);
+        z.close();
+        Serial.printf("ZIPVERIFY %s %lums %s\n", ok ? "OK" : "BAD", millis() - t0, bad.c_str());
     } else if (c.startsWith("zipcrc ")) {        // zipcrc <epub> <entry> — розпакувати readFile і звірити CRC
         int sp = c.indexOf(' ', 7);
         String path = c.substring(7, sp), name = c.substring(sp + 1);

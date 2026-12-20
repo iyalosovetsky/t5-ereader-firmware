@@ -593,7 +593,10 @@ bool library_open_entry(int bi) {
         _progAuthor = b.author;
         openingProgress("Завантажую з Calibre", 0, true);
         String path, err;
-        bool ok = calibre_download(b, path, err, [](int pct) { openingProgress("Завантажую з Calibre", pct, true); });
+        bool ok = calibre_download(b, path, err, [](int pct) {   // pct < 0 — перевірка: -1 - відсоток
+            if (pct >= 0) openingProgress("Завантажую з Calibre", pct, true);
+            else openingProgress("Перевіряю книжку", -1 - pct, true);
+        });
         if (!ok) {
             _progTitle = "";
             _progShown = false;

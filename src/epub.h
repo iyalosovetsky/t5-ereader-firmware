@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <Arduino.h>
 #include <vector>
 
@@ -19,6 +20,8 @@ public:
     void close();
     uint8_t* readFile(const char* name, size_t* out_size);
     bool extractFileTo(const char* name, const char* outPath, size_t* out_size);
+    // Кожен запис: розпакувати й звірити CRC32 (після завантаження книжки). progress — 0..100 за байтами.
+    bool verifyAll(String& bad, const std::function<void(int)>& progress = nullptr);
     bool getFileSignature(const char* name, uint32_t& outCrc32, uint32_t& compressedSize,
                           uint32_t& uncompressedSize, uint16_t& compressionMethod);
     bool fileExists(const char* name);
@@ -29,6 +32,7 @@ private:
     std::vector<ZipEntry> _entries;
     bool parseCentralDirectory();
     uint8_t* readEntry(const ZipEntry& entry, size_t* outSize, const char** why);
+    bool streamEntry(const ZipEntry& entry, const std::function<bool(const uint8_t*, size_t)>& sink, const char** why);
 };
 
 // Прогрес розбору HTML розділу (0–100), для екрана «Відкриваю»

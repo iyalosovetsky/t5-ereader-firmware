@@ -1,5 +1,6 @@
 #include "epub.h"
 #include "miniz.h"
+#include "debug_console.h"
 #include <esp_rom_crc.h>
 #include <esp_heap_caps.h>
 #include <Preferences.h>
@@ -165,6 +166,9 @@ uint8_t* ZipReader::readEntry(const ZipEntry& entry, size_t* outSize, const char
         if (fread(data, 1, entry.uncompressed_size, _f) != entry.uncompressed_size) {
             free(data); *why = "short read"; return nullptr;
         }
+        if (esp_rom_crc32_le(0, data, entry.uncompressed_size) != entry.crc_32) {
+            free(data); *why = "crc"; return nullptr;
+        }
         data[entry.uncompressed_size] = 0;
         *outSize = entry.uncompressed_size;
         return data;
@@ -199,6 +203,12 @@ uint8_t* ZipReader::readEntry(const ZipEntry& entry, size_t* outSize, const char
         free(data);
         *why = "inflate";
         Serial.printf("ZIP: inflate ret=%d\n", ret);
+        return nullptr;
+    }
+    // Контрольна сума з архіву: розпакувалось без помилки, але не те — читання з картки підвело
+    if (strm.total_out != entry.uncompressed_size || esp_rom_crc32_le(0, data, entry.uncompressed_size) != entry.crc_32) {
+        free(data);
+        *why = "crc";
         return nullptr;
     }
 
@@ -244,65 +254,87 @@ uint8_t* ZipReader::readFile(const char* name, size_t* outSize) {
     return nullptr;
 }
 
+// Потоково розпакувати запис у sink шматками по 1 КБ і звірити CRC32 з архівом. why — причина невдачі.
+bool ZipReader::streamEntry(const ZipEntry& entry, const std::function<bool(const uint8_t*, size_t)>& sink,
+                            const char** why) {
+    if (!zipSeekToData(_f, entry)) { *why = "seek/local header"; return false; }
+    uint32_t crc = 0, total = 0;
+    uint8_t inBuf[1024];
+    if (entry.compression_method == 0) {
+        uint32_t remaining = entry.uncompressed_size;
+        while (remaining > 0) {
+            size_t want = remaining > sizeof(inBuf) ? sizeof(inBuf) : remaining;
+            size_t n = fread(inBuf, 1, want, _f);
+            if (n != want) { *why = "short read"; return false; }
+            crc = esp_rom_crc32_le(crc, inBuf, n);
+            if (!sink(inBuf, n)) { *why = "write"; return false; }
+            remaining -= n;
+            total += n;
+            yield();
+        }
+    } else if (entry.compression_method == 8) {
+        uint8_t outBuf[1024];
+        z_stream strm;
+        memset(&strm, 0, sizeof(strm));
+        if (inflateInit2(&strm, -MAX_WBITS) != Z_OK) { *why = "inflateInit"; return false; }
+        uint32_t compressedRemaining = entry.compressed_size;
+        bool ok = true;
+        while (ok) {
+            if (strm.avail_in == 0 && compressedRemaining > 0) {
+                size_t want = compressedRemaining > sizeof(inBuf) ? sizeof(inBuf) : compressedRemaining;
+                size_t n = fread(inBuf, 1, want, _f);
+                if (n != want) { *why = "short read"; ok = false; break; }
+                compressedRemaining -= n;
+                strm.next_in = inBuf;
+                strm.avail_in = n;
+            }
+            strm.next_out = outBuf;
+            strm.avail_out = sizeof(outBuf);
+            // Z_NO_FLUSH і на останньому шматку: з Z_FINISH miniz повертає Z_BUF_ERROR, коли вихід не влазить у 1 КБ
+            uint32_t inBefore = strm.avail_in;
+            int ret = inflate(&strm, Z_NO_FLUSH);
+            size_t produced = sizeof(outBuf) - strm.avail_out;
+            if (produced) {
+                crc = esp_rom_crc32_le(crc, outBuf, produced);
+                total += produced;
+                if (!sink(outBuf, produced)) { *why = "write"; ok = false; break; }
+            }
+            if (ret == Z_STREAM_END) break;
+            bool progress = produced || strm.avail_in != inBefore;
+            if (ret == Z_BUF_ERROR && progress) continue;
+            if (ret == Z_BUF_ERROR && compressedRemaining == 0 && strm.avail_in == 0) { *why = "inflate (обірвано)"; ok = false; break; }
+            if (ret != Z_OK && ret != Z_BUF_ERROR) { *why = "inflate"; ok = false; break; }
+            if (!progress && compressedRemaining == 0 && strm.avail_in == 0) { *why = "inflate (обірвано)"; ok = false; break; }
+            yield();
+        }
+        inflateEnd(&strm);
+        if (!ok) return false;
+    } else {
+        *why = "unsupported compression";
+        return false;
+    }
+    if (total != entry.uncompressed_size) { *why = "size"; return false; }
+    if (crc != entry.crc_32) { *why = "crc"; return false; }
+    return true;
+}
+
 bool ZipReader::extractFileTo(const char* name, const char* outPath, size_t* outSize) {
     if (outSize) *outSize = 0;
     if (!_f || !name || !outPath) return false;
 
     for (const auto& entry : _entries) {
         if (entry.name != name) continue;
-        if (!zipSeekToData(_f, entry)) return false;
-
         File out = SD.open(outPath, FILE_WRITE);
         if (!out || out.isDirectory()) {
             if (out) out.close();
             return false;
         }
-
-        bool ok = false;
-        if (entry.compression_method == 0) {
-            uint8_t buf[1024];
-            uint32_t remaining = entry.uncompressed_size;
-            ok = true;
-            while (remaining > 0) {
-                size_t want = remaining > sizeof(buf) ? sizeof(buf) : remaining;
-                size_t n = fread(buf, 1, want, _f);
-                if (n != want || out.write(buf, n) != n) { ok = false; break; }
-                remaining -= n;
-                yield();
-            }
-        } else if (entry.compression_method == 8) {
-            uint8_t inBuf[1024];
-            uint8_t outBuf[1024];
-            z_stream strm;
-            memset(&strm, 0, sizeof(strm));
-            ok = inflateInit2(&strm, -MAX_WBITS) == Z_OK;
-            uint32_t compressedRemaining = entry.compressed_size;
-
-            while (ok) {
-                if (strm.avail_in == 0 && compressedRemaining > 0) {
-                    size_t want = compressedRemaining > sizeof(inBuf) ? sizeof(inBuf) : compressedRemaining;
-                    size_t n = fread(inBuf, 1, want, _f);
-                    if (n != want) { ok = false; break; }
-                    compressedRemaining -= n;
-                    strm.next_in = inBuf;
-                    strm.avail_in = n;
-                }
-
-                strm.next_out = outBuf;
-                strm.avail_out = sizeof(outBuf);
-                int ret = inflate(&strm, compressedRemaining == 0 ? Z_FINISH : Z_NO_FLUSH);
-                size_t produced = sizeof(outBuf) - strm.avail_out;
-                if (produced && out.write(outBuf, produced) != produced) { ok = false; break; }
-                if (ret == Z_STREAM_END) break;
-                if (ret != Z_OK) { ok = false; break; }
-                yield();
-            }
-            inflateEnd(&strm);
-        }
-
+        const char* why = "";
+        bool ok = streamEntry(entry, [&](const uint8_t* d, size_t n) { return out.write(d, n) == n; }, &why);
         size_t finalSize = out.size();
         out.close();
         if (!ok || finalSize != entry.uncompressed_size) {
+            Serial.printf("ZIP: %s → %s не вдалось (%s)\n", name, outPath, why);
             SD.remove(outPath);
             return false;
         }
@@ -310,6 +342,28 @@ bool ZipReader::extractFileTo(const char* name, const char* outPath, size_t* out
         return true;
     }
     return false;
+}
+
+// Перевірити весь архів: кожен запис розпакувати й звірити CRC32. bad — перший зіпсований запис і причина.
+bool ZipReader::verifyAll(String& bad, const std::function<void(int)>& progress) {
+    if (!_f) { bad = "архів не відкрито"; return false; }
+    if (_entries.empty()) { bad = "порожній архів"; return false; }
+    uint64_t all = 0, done = 0;
+    for (const auto& e : _entries) all += e.compressed_size;
+    int shown = -1;
+    for (const auto& entry : _entries) {
+        if (entry.name.endsWith("/")) continue;        // тека
+        wd_beat("zip:verify");
+        int pct = all ? (int)(done * 100 / all) : 0;
+        if (progress && pct / 5 != shown) { shown = pct / 5; progress(pct); }
+        done += entry.compressed_size;
+        const char* why = "";
+        if (!streamEntry(entry, [](const uint8_t*, size_t) { return true; }, &why)) {
+            bad = entry.name + ": " + why;
+            return false;
+        }
+    }
+    return true;
 }
 
 

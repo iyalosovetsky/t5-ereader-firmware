@@ -52,6 +52,9 @@ class BookReader {
 public:
     bool openBook(const char* filepath);
     void closeBook();
+    // Стерти кеш усіх книжок (рядки розділів, частини великих документів, мініатюри обкладинок) — важіль
+    // «Налаштування → Пристрій → Кеш книжок», коли щось закешувалось криво. Повертає кількість файлів.
+    int clearAllCaches();
 
     const String& getTitle() const { return _title; }
     const String& getFilepath() const { return _filepath; }

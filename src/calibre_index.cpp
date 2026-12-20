@@ -4,6 +4,7 @@
 #include "opds_client.h"
 #include "home_server.h"
 #include "debug_console.h"
+#include "epub.h"
 #include <ArduinoJson.h>
 #include <esp_heap_caps.h>
 #include <SD.h>
@@ -183,14 +184,26 @@ bool calibre_download(const BookInfo& b, String& outPath, String& err, std::func
     if (SD.exists(outPath)) return true;
     sync_wait_idle();
     if (!sync_wifi_on(15000)) { err = "Немає Wi-Fi"; return false; }
-    OpdsClient c;
     String tmp = outPath + ".part";
-    SD.remove(tmp);
-    bool ok = c.downloadEpub(String(HOME_SERVER) + "/t5/book/" + b.remoteId + ".epub", tmp, "", "", onProgress);
+    bool ok = false;
+    for (int attempt = 1; attempt <= 2 && !ok; attempt++) {
+        OpdsClient c;
+        SD.remove(tmp);
+        ok = c.downloadEpub(String(HOME_SERVER) + "/t5/book/" + b.remoteId + ".epub", tmp, "", "", onProgress);
+        if (!ok) { err = c.getLastError().length() ? c.getLastError() : String("не вдалося записати"); continue; }
+        // Звірити кожен запис архіву з його CRC32: книжка, що ляже на картку, — ціла, а не «як вийшло»
+        unsigned long t0 = millis();
+        ZipReader z;
+        String bad;
+        ok = z.open(tmp.c_str()) && z.verifyAll(bad, [&](int pct) { if (onProgress) onProgress(-1 - pct); });
+        z.close();
+        Serial.printf("CALIBRE: перевірка %s за %lu мс%s%s\n", ok ? "ОК" : "НЕ ПРОЙШЛА", millis() - t0,
+                      bad.length() ? " — " : "", bad.c_str());
+        if (!ok) err = "файл пошкоджений (" + (bad.length() ? bad : String("не відкрився як EPUB")) + ")";
+    }
     sync_wifi_off();
-    if (ok && !SD.rename(tmp, outPath)) { ok = false; c = OpdsClient(); }
+    if (ok && !SD.rename(tmp, outPath)) { ok = false; err = "не вдалося записати"; }
     if (!ok) {
-        err = c.getLastError().length() ? c.getLastError() : String("не вдалося записати");
         SD.remove(tmp);
         return false;
     }

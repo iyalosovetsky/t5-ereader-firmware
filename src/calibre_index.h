@@ -15,4 +15,5 @@ uint32_t calibre_index_now();                    // час сервера при
 int calibre_index_count();
 
 // Докачати книжку з Calibre на картку («/books/<id> Назва.epub»); onProgress — 0..100
+// onProgress: 0..100 — завантаження; від'ємне (-1 - відсоток) — перевірка CRC записів книжки
 bool calibre_download(const BookInfo& b, String& outPath, String& err, std::function<void(int)> onProgress);

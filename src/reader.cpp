@@ -50,6 +50,33 @@ static int countWords(const String& text) {
     return words;
 }
 
+// Файли в теці й підтеках (самі теки лишаються). Повертає кількість стертих.
+static int removeTree(const String& dir) {
+    File d = SD.open(dir);
+    if (!d || !d.isDirectory()) { if (d) d.close(); return 0; }
+    std::vector<String> files, dirs;
+    while (File f = d.openNextFile()) {
+        String p = dir + "/" + String(f.name()).substring(String(f.name()).lastIndexOf('/') + 1);
+        (f.isDirectory() ? dirs : files).push_back(p);
+        f.close();
+    }
+    d.close();
+    int n = 0;
+    for (const auto& p : files) { if (SD.remove(p)) n++; wd_beat("cache:clear"); }
+    for (const auto& p : dirs) n += removeTree(p);
+    return n;
+}
+
+int BookReader::clearAllCaches() {
+    prefetchSettle(String(), -1);              // фонове розкладання — скасувати й дочекатись, щоб не писало в кеш
+    _preLines.clear();
+    _prePage = -1;
+    _preCache = "";
+    int n = removeTree(LINE_CACHE_DIR) + removeTree("/books/.textcache") + removeTree("/books/.thumbs");
+    Serial.printf("CACHE: стерто %d файлів кешу\n", n);
+    return n;
+}
+
 bool BookReader::openBook(const char* filepath) {
     debug_trace_mark("reader:openBook:start", filepath ? filepath : "");
     closeBook();
@@ -352,7 +379,19 @@ String BookReader::readLineFromCache(int lineIndex) {
 // .idx — line offsets, image lines and word count. A hit skips EPUB
 // extraction and wrapping (a 1 MB chapter: ~12 s → well under 1 s).
 
-static const uint32_t LINE_INDEX_MAGIC = 0x3149434C;   // "LCI1"
+static const uint32_t LINE_INDEX_MAGIC = 0x3249434C;   // "LCI2": + CRC32 файлу рядків (LCI1 — без нього, перерозкладаються)
+
+// CRC32 файлу на картці (кеш рядків розділу: ~30–150 КБ, ~20–100 мс)
+static bool fileCrc(const String& path, uint32_t& crc, uint32_t& size) {
+    File f = SD.open(path, FILE_READ);
+    if (!f) return false;
+    uint8_t buf[2048];                 // не static: кличуть і основний цикл, і фонове завдання prefetch
+    crc = 0; size = 0;
+    while (int n = f.read(buf, sizeof buf)) { crc = esp_rom_crc32_le(crc, buf, n); size += n; }
+    bool ok = size == (uint32_t)f.size();
+    f.close();
+    return ok;
+}
 static const uint32_t LINE_CACHE_VERSION = 5;          // bump when wrapping changes (3: розділи — частини великих документів; 4: PNG-картинки замість «[Зображення]»; 5: переноси)
 
 String BookReader::lineCacheBase(int chapter) {
@@ -372,14 +411,12 @@ String BookReader::lineCacheBase(int chapter) {
 
 static bool writeIndex(const String& idxPath, const String& txtPath, const std::vector<uint32_t>& offsets,
                        const std::map<int, int>& imageLines, int totalLines, int words) {
-    File cache = SD.open(txtPath, FILE_READ);
-    uint32_t txtSize = cache ? (uint32_t)cache.size() : 0;
-    if (cache) cache.close();
-    if (!txtSize) return false;
+    uint32_t txtCrc = 0, txtSize = 0;
+    if (!fileCrc(txtPath, txtCrc, txtSize) || !txtSize) return false;
     File f = SD.open(idxPath, FILE_WRITE);
     if (!f) return false;
     uint32_t hdr[] = { LINE_INDEX_MAGIC, (uint32_t)totalLines, (uint32_t)words, txtSize,
-                       (uint32_t)offsets.size(), (uint32_t)imageLines.size() };
+                       (uint32_t)offsets.size(), (uint32_t)imageLines.size(), txtCrc };
     bool ok = f.write((const uint8_t*)hdr, sizeof hdr) == sizeof hdr;
     if (ok && !offsets.empty()) {
         size_t n = offsets.size() * sizeof(uint32_t);
@@ -403,13 +440,14 @@ bool BookReader::loadLineIndex(const String& idxPath) {
     if (!SD.exists(idxPath) || !SD.exists(_lineCachePath)) return false;
     File f = SD.open(idxPath, FILE_READ);
     if (!f) return false;
-    uint32_t hdr[6];
+    uint32_t hdr[7];
     bool ok = f.read((uint8_t*)hdr, sizeof hdr) == sizeof hdr && hdr[0] == LINE_INDEX_MAGIC &&
               hdr[4] == hdr[1];
-    if (ok) {
-        File cache = SD.open(_lineCachePath, FILE_READ);
-        ok = cache && (uint32_t)cache.size() == hdr[3];
-        if (cache) cache.close();
+    if (ok) {                                    // рядки на картці — ті самі, що записали (розмір і CRC32)
+        uint32_t crc = 0, size = 0;
+        ok = fileCrc(_lineCachePath, crc, size) && size == hdr[3] && crc == hdr[6];
+        if (!ok) Serial.printf("CACHE: %s не збігся (розмір %u/%u, crc %08x/%08x) — розкладаю наново\n",
+                               _lineCachePath.c_str(), (unsigned)size, (unsigned)hdr[3], (unsigned)crc, (unsigned)hdr[6]);
     }
     if (ok) {
         _lineOffsets.resize(hdr[4]);
