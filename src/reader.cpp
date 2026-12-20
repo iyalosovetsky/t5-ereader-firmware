@@ -488,7 +488,8 @@ LayoutParams BookReader::layoutParams(bool showProgress) {
 // Розбити текст розділу на рядки у файл кешу. Лише явні параметри (шрифт, ширина…) — працює і з фонової
 // задачі (prefetch), не чіпаючи поточний шрифт екрана й поля BookReader. false — скасовано.
 // ─── Прості переноси за складами (як у читалці PicoCalc, app/reader.py) ─────────────────────────
-// Розрив word[:p] | word[p:]: по обидва боки щонайменше дві літери й голосна; ніколи перед ь/ъ/й чи апострофом;
+// Розрив word[:p] | word[p:]: по обидва боки щонайменше дві літери й голосна; ніколи перед ь/ъ чи апострофом,
+// перед й — лише коли за нею голосна (ра-йон, зна-йо-мий; але мій-ний, а не мі-йний);
 // голосна | приголосна+голосна, приголосна | приголосна, голосна | голосна, або після дефіса в самому слові.
 static bool hyIsVowel(uint32_t c) {
     switch (c) {
@@ -546,7 +547,8 @@ static bool hyphenate(const String& word, const void* font, int avail, int& cut,
         bool ok = false;
         if (a == '-') {
             ok = leftA >= 2 && rightA >= 2;
-        } else if (letter(q - 1) && letter(q) && !hyNoLineStart(b) && !hyIsApos(a) && leftA >= 2 && rightA >= 2 &&
+        } else if (letter(q - 1) && letter(q) && !hyIsApos(a) && leftA >= 2 && rightA >= 2 &&
+                   (!hyNoLineStart(b) || ((b == 0x439 || b == 0x419) && q + 1 < n && hyIsVowel(cp[q + 1]))) &&
                    vowelBefore[q] > 0 && vowelBefore[n] - vowelBefore[q] > 0) {
             bool va = hyIsVowel(a), vb = hyIsVowel(b), vc = q + 1 < n && hyIsVowel(cp[q + 1]);
             ok = (va && !vb && vc) || (!va && !vb) || (va && vb);
