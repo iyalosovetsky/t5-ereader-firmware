@@ -21,6 +21,7 @@ struct Tile { int lo, hi, depth; String label; String who; };   // who — ав�
 static std::vector<BookInfo>* _books = nullptr;
 static std::vector<int> _items;                // індекси в *_books, за ключем
 static bool _byAuthor = false;
+static int _optX[3] = {0, 0, 0};                 // межі варіантів «назва», «автор» у заголовку (для дотику)
 static String _scope;                          // назва вкладки бібліотеки
 static std::vector<Node> _path;                // від кореня
 static std::vector<Tile> _tiles;               // плитки поточного вузла (порожньо — список книжок)
@@ -354,10 +355,20 @@ static void drawList() {
 void ui_search_draw() {
     display_set_font_size(2);
     display_fill_screen(15);
-    drawHeader(_byAuthor ? "Пошук: автор" : "Пошук: назва", false);
-    {   // перемикач праворуч у заголовку
-        const char* sw = _byAuthor ? "[ назва ]" : "[ автор ]";
-        display_draw_text(W - MARGIN_X - display_text_width(sw), HEADER_HEIGHT - 18, sw, 12);
+    drawHeader("Пошук:", false);
+    {   // обидва режими праворуч від «Пошук:»: поточний — у дужках і білий, інший — сірий; дотик обирає
+        const char* opt[2] = {"назва", "автор"};
+        int y = HEADER_HEIGHT - 18;
+        int x = MARGIN_X + display_text_width("Пошук:") + 24;
+        for (int i = 0; i < 2; i++) {
+            bool cur = (i == 1) == _byAuthor;
+            String t = cur ? String("[ ") + opt[i] + " ]" : String("  ") + opt[i] + "  ";
+            int w = display_text_width(t.c_str());
+            display_draw_text(x, y, t.c_str(), cur ? 15 : 12);
+            _optX[i] = x;
+            _optX[i + 1] = x + w;
+            x += w + 20;
+        }
     }
     drawCrumb();
     if (_items.empty()) {
@@ -401,8 +412,10 @@ bool ui_search_turn(int delta) {
 
 AppState ui_search_touch(int x, int y, int* openIndex) {
     *openIndex = -1;
-    if (y < HEADER_HEIGHT) {                             // назва ↔ автор
-        _byAuthor = !_byAuthor;
+    if (y < HEADER_HEIGHT) {                             // назва / автор: дотик по варіанту, решта заголовка — перемкнути
+        bool want = x >= _optX[1] && x < _optX[2] + 20 ? true : (x >= _optX[0] - 20 && x < _optX[1] ? false : !_byAuthor);
+        if (want == _byAuthor) return STATE_SEARCH;
+        _byAuthor = want;
         std::vector<int> all(_items);
         ui_search_rebuild(all);
         return STATE_SEARCH;
