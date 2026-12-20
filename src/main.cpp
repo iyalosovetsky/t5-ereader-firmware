@@ -998,6 +998,7 @@ void setup() {
         Serial.println("WARNING: Touch not available");
     }
     debug_trace_mark("setup:after_touch_init");
+    clock_from_rtc();                                  // годинник на екрані одразу, без мережі
 
     debug_trace_mark("setup:before_library_init");
     if (!library_sd_mounted() && !library_init()) {
@@ -1591,6 +1592,7 @@ void loop() {
 
     // Годинник у куті: нова хвилина — оновити лише його (застиглий час — ознака, що читалка зависла)
     if (!needsRedraw) {
+        clock_rtc_tick();
         if (appState == STATE_READER) ui_status_tick(ui_reader_header_right(), HEADER_HEIGHT - 18, false, 15, 2);
         else if (appState == STATE_LIBRARY) ui_status_tick(W - MARGIN_X, HEADER_HEIGHT - 18, true, 2);
     }

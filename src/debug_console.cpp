@@ -16,6 +16,7 @@
 #include "ff.h"
 #include "diskio.h"
 #include "library.h"
+#include <Wire.h>
 
 void debug_dump_page();
 void debug_open(const String& path);   // main.cpp
@@ -150,6 +151,20 @@ static void cmd(const String& c, int appState) {
         int sp = a.indexOf(' ');
         debug_sd_drop(a.toInt(), sp > 0 ? a.substring(sp + 1).toInt() : -1);
         Serial.println("SDDROP");
+    } else if (c == "i2c") {                    // i2c — хто відповідає на шині сенсора (SDA 18 / SCL 17)
+        for (uint8_t a = 1; a < 127; a++) {
+            Wire.beginTransmission(a);
+            if (Wire.endTransmission() == 0) Serial.printf("I2C 0x%02X\n", a);
+        }
+        Serial.println("END");
+    } else if (c == "rtc") {                    // rtc — сирі регістри PCF8563 (0x51): 00..08
+        Wire.beginTransmission(0x51); Wire.write(0x00);
+        if (Wire.endTransmission(false) != 0) { Serial.println("RTC none"); return; }
+        uint8_t r[9] = {0}; int n = Wire.requestFrom((int)0x51, 9);
+        for (int i = 0; i < n && i < 9; i++) r[i] = Wire.read();
+        auto b = [](uint8_t v) { return (v >> 4) * 10 + (v & 0x0F); };
+        Serial.printf("RTC n=%d c1=%02X c2=%02X VL=%d 20%02d-%02d-%02d %02d:%02d:%02d\n", n, r[0], r[1], r[2] >> 7,
+                      b(r[8]), b(r[7] & 0x1F), b(r[5] & 0x3F), b(r[4] & 0x3F), b(r[3] & 0x7F), b(r[2] & 0x7F));
     } else if (c == "resets") {
         debug_print_resets();
         Serial.println("END");
