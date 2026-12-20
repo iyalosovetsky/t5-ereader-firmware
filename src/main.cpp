@@ -86,8 +86,10 @@ static unsigned long wakeCooldownEnd = 0;  // No-sleep period after wake
 static OtaState otaState = {OTA_IDLE, "", false, 0};
 
 // ─── Layout helpers ─────────────────────────────────────────────────
-static const int W = PORTRAIT_W;
-static const int H = PORTRAIT_H;
+// Логічний розмір екрана: книжкові екрани — 540×960; екран читання, його меню, зміст, закладки й «Відкриваю…» —
+// за орієнтацією читання з налаштувань (альбомна — 960×540)
+#define W (display_width())
+#define H (display_height())
 static const int FONT_H = 50;  // UI font height (medium FiraSans advance_y)
 
 // Book list item height
@@ -149,7 +151,10 @@ static const char* display_version_text() {
 
 void drawHeader(const char* title, bool showBattery = true) {
     display_draw_filled_rect(0, 0, W, HEADER_HEIGHT, 2);
-    display_draw_text(MARGIN_X, HEADER_HEIGHT - 18, title, 15);
+    String t = title;                                    // назва не налазить на годинник і батарею
+    int room = W - MARGIN_X * 2 - (showBattery ? ui_status_width() + 16 : 0);
+    while (t.length() > 3 && display_text_width(t.c_str()) > room) t = text_shorten(t);
+    display_draw_text(MARGIN_X, HEADER_HEIGHT - 18, t.c_str(), 15);
 
     if (showBattery) ui_status_draw(W - MARGIN_X, HEADER_HEIGHT - 18, true);
 
@@ -409,9 +414,12 @@ static bool _progShown = false;
 static String _progTitle, _progAuthor;     // назва на екрані «Відкриваю», поки книжка ще не відкрита (завантаження)
 static unsigned long _progLast = 0;
 static String _progStage;
-static const int PROG_Y = 470, PROG_H = 170;
+#define PROG_Y (H / 2 - 10)                  // книжкова — 470, альбомна — 260
+static const int PROG_H = 170;
 
-static const int PB_X = 70, PB_W = W - 140, PB_Y = PROG_Y + 70, PB_H = 18;   // смужка
+#define PB_W (W - 140)
+#define PB_Y (PROG_Y + 70)
+static const int PB_X = 70, PB_H = 18;   // смужка
 static int _progFill = 0;                                                    // заповнено пікселів
 
 static void drawProgressBody(const char* stage, int pct) {
@@ -454,12 +462,12 @@ static void openingProgress(const char* stage, int pct, bool canStart) {
         String t = _progTitle.length() ? _progTitle : reader.getTitle();
         while (t.length() > 3 && display_text_width(t.c_str()) > W - 60) t = text_shorten(t);
         int tw = display_text_width(t.c_str());
-        display_draw_text((W - tw) / 2, 330, t.c_str(), 0);
+        display_draw_text((W - tw) / 2, PROG_Y - 140, t.c_str(), 0);
         display_set_font_size(2);
         String a = _progTitle.length() ? _progAuthor : reader.getAuthor();
         while (a.length() > 3 && display_text_width(a.c_str()) > W - 60) a = text_shorten(a);
         int aw = display_text_width(a.c_str());
-        display_draw_text((W - aw) / 2, 390, a.c_str(), 6);
+        display_draw_text((W - aw) / 2, PROG_Y - 80, a.c_str(), 6);
         drawProgressBody(stage, pct);
         drawProgressPct(pct);
         display_update_fast();
@@ -484,7 +492,16 @@ static void openingProgress(const char* stage, int pct, bool canStart) {
     _progStage = stage;
 }
 
+// Екран читання та його меню, зміст, закладки, «Перейти…» — в орієнтації читання з налаштувань; решта — книжкові
+static bool readerFamily(AppState st) {
+    return st == STATE_READER || st == STATE_MENU || st == STATE_GOTO || st == STATE_TOC || st == STATE_BOOKMARKS;
+}
+static void applyOrientation() {
+    display_set_orientation(readerFamily(appState) ? settings_get().readerOrientation : 0);
+}
+
 static void drawReaderScreen() {
+    applyOrientation();
     if (_progShown) {                     // після екрана «Відкриваю» — повне очищення від привидів
         _progShown = false;
         _progStage = "";
@@ -849,6 +866,7 @@ static void enterDeepSleep(bool triggeredByButton) {
     }
 
     // Show sleep image (or default screen if no images found)
+    display_set_orientation(0);                  // картинка сну й годинник — завжди книжкові
     sleep_image_show_next();
     
     if (Serial) {
@@ -1672,6 +1690,7 @@ void loop() {
         _lastReaderBook = reader.getFilepath();
     // Redraw if needed
     if (needsRedraw) {
+        applyOrientation();
         switch (appState) {
             case STATE_LIBRARY:   drawLibraryScreen();   break;
             case STATE_READER:    drawReaderScreen();    break;

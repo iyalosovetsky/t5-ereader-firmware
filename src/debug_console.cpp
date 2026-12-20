@@ -47,7 +47,7 @@ static void cmd(const String& c, int appState) {
         const uint8_t* fb = display_portrait_fb();
         const size_t len = PORTRAIT_W * PORTRAIT_H / 2;
         if (!fb) { Serial.println("ERR no framebuffer"); return; }
-        Serial.printf("SHOT %d %d %u\n", PORTRAIT_W, PORTRAIT_H, (unsigned)len);
+        Serial.printf("SHOT %d %d %u\n", display_width(), display_height(), (unsigned)len);
         for (size_t i = 0; i < len; i += 4096) Serial.write(fb + i, min((size_t)4096, len - i));
         Serial.print("\nEND\n");
     } else if (sscanf(c.c_str(), "tap %d %d", &x, &y) == 2) {

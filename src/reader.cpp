@@ -119,8 +119,11 @@ void BookReader::recalculateLayout() {
     int lineSpacing = lineHeight - bodyFontH;
     // The footer already reserves its own area, so only a tiny extra buffer is
     // needed above it now that draw-time spacing matches pagination.
-    int usableHeight = display_height() - HEADER_HEIGHT - FOOTER_HEIGHT - MARGIN_Y * 2 - 4;
-    int usableWidth  = display_width() - marginX * 2;
+    // Розміри — за орієнтацією читання, а не поточного екрана: книжку відкривають із (книжкової) бібліотеки
+    bool landscape = s.readerOrientation != 0;
+    int screenW = landscape ? PHYS_WIDTH : PORTRAIT_W, screenH = landscape ? PHYS_HEIGHT : PORTRAIT_H;
+    int usableHeight = screenH - HEADER_HEIGHT - FOOTER_HEIGHT - MARGIN_Y * 2 - 4;
+    int usableWidth  = screenW - marginX * 2;
 
     _lineSpacing = lineSpacing;
     _linesPerPage = usableHeight / (bodyFontH + lineSpacing);

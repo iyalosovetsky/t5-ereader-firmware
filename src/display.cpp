@@ -138,16 +138,21 @@ static uint8_t* glyph_cache_store(const GFXfont* font, uint32_t cp, const uint8_
 
 // ─── Portrait framebuffer pixel ops ────────────────────────────────
 
+// Логічна орієнтація кадру: 0 — книжкова 540×960 (як завжди), 1 — альбомна 960×540, 2 — альбомна, обернена на 180°.
+// Кадр той самий (540×960/2 = 960×540/2 байтів), змінюються лише його ширина й перетворення на панель.
+static int _orient = 0;
+static int _LW = PORTRAIT_W, _LH = PORTRAIT_H;
+
 static inline void pset(int x, int y, uint8_t g4) {
-    if ((unsigned)x >= PORTRAIT_W || (unsigned)y >= PORTRAIT_H) return;
-    int idx = y * (PORTRAIT_W / 2) + x / 2;
+    if ((unsigned)x >= (unsigned)_LW || (unsigned)y >= (unsigned)_LH) return;
+    int idx = y * (_LW / 2) + x / 2;
     if (x & 1) _pfb[idx] = (_pfb[idx] & 0xF0) | (g4 & 0x0F);
     else        _pfb[idx] = (_pfb[idx] & 0x0F) | ((g4 & 0x0F) << 4);
 }
 
 static inline uint8_t pget(int x, int y) {
-    if ((unsigned)x >= PORTRAIT_W || (unsigned)y >= PORTRAIT_H) return 15;
-    int idx = y * (PORTRAIT_W / 2) + x / 2;
+    if ((unsigned)x >= (unsigned)_LW || (unsigned)y >= (unsigned)_LH) return 15;
+    int idx = y * (_LW / 2) + x / 2;
     return (x & 1) ? (_pfb[idx] & 0x0F) : ((_pfb[idx] >> 4) & 0x0F);
 }
 
@@ -240,10 +245,10 @@ static void draw_glyph(int* cursor_x, int cursor_y, uint32_t cp, uint8_t fg) {
 
     for (int gy = 0; gy < h; gy++) {
         int py = cursor_y - glyph->top + gy;
-        if (py < 0 || py >= PORTRAIT_H) continue;
+        if (py < 0 || py >= _LH) continue;
         for (int gx = 0; gx < w; gx++) {
             int px = *cursor_x + left + gx;
-            if (px < 0 || px >= PORTRAIT_W) continue;
+            if (px < 0 || px >= _LW) continue;
             uint8_t bm = bitmap[gy * byte_w + gx / 2];
             uint8_t val = (gx & 1) ? (bm >> 4) : (bm & 0x0F);
             if (val > 0) pset(px, py, lut[val]);
@@ -324,7 +329,7 @@ void display_draw_pixel(int x, int y, uint8_t gray4) {
 void display_draw_filled_rect(int x, int y, int w, int h, uint8_t gray4) {
     if (!_pfb) return;
     int x0 = max(0, x), y0 = max(0, y);
-    int x1 = min(PORTRAIT_W, x + w), y1 = min(PORTRAIT_H, y + h);
+    int x1 = min(_LW, x + w), y1 = min(_LH, y + h);
     for (int py = y0; py < y1; py++) {
         for (int px = x0; px < x1; px++) {
             pset(px, py, gray4);
@@ -333,14 +338,14 @@ void display_draw_filled_rect(int x, int y, int w, int h, uint8_t gray4) {
 }
 
 void display_draw_hline(int x, int y, int w, uint8_t gray4) {
-    if (!_pfb || y < 0 || y >= PORTRAIT_H) return;
-    int x0 = max(0, x), x1 = min(PORTRAIT_W, x + w);
+    if (!_pfb || y < 0 || y >= _LH) return;
+    int x0 = max(0, x), x1 = min(_LW, x + w);
     for (int px = x0; px < x1; px++) pset(px, y, gray4);
 }
 
 void display_draw_vline(int x, int y, int h, uint8_t gray4) {
-    if (!_pfb || x < 0 || x >= PORTRAIT_W) return;
-    int y0 = max(0, y), y1 = min(PORTRAIT_H, y + h);
+    if (!_pfb || x < 0 || x >= _LW) return;
+    int y0 = max(0, y), y1 = min(_LH, y + h);
     for (int py = y0; py < y1; py++) pset(x, py, gray4);
 }
 
@@ -359,6 +364,22 @@ void display_draw_rect(int x, int y, int w, int h, uint8_t gray4) {
 // Process two portrait pixels at a time where possible.
 
 static void rotatePortraitToLandscape() {
+    if (_orient != 0) {
+        // Альбомна: кадр уже 960×540 — лише порядок півбайтів (у кадрі парний піксель — старший, у epdiy — молодший);
+        // обернена на 180° — ще й рядки та байти задом наперед (тоді півбайти міняти не треба).
+        const int stride = PHYS_WIDTH / 2;
+        for (int y = 0; y < PHYS_HEIGHT; y++) {
+            const uint8_t* src = _pfb + y * stride;
+            if (_orient == 1) {
+                uint8_t* dst = _lfb + y * stride;
+                for (int i = 0; i < stride; i++) { uint8_t b = src[i]; dst[i] = (uint8_t)((b << 4) | (b >> 4)); }
+            } else {
+                uint8_t* dst = _lfb + (PHYS_HEIGHT - 1 - y) * stride;
+                for (int i = 0; i < stride; i++) dst[stride - 1 - i] = src[i];
+            }
+        }
+        return;
+    }
     const int pw = PORTRAIT_W;
     const int ph = PORTRAIT_H;
     const int p_stride = pw / 2;       // bytes per portrait row
@@ -518,6 +539,33 @@ void display_update_fast() {
 // Returns a freshly allocated buffer sized to the landscape sub-region.
 // The caller must free() the returned buffer.
 static uint8_t* rotatePortraitRegion(int px, int py, int pw, int ph, Rect_t& outArea) {
+    if (_orient != 0) {                             // альбомна: область тієї ж форми, без повороту
+        if (px < 0) { pw += px; px = 0; }
+        if (py < 0) { ph += py; py = 0; }
+        if (px + pw > _LW) pw = _LW - px;
+        if (py + ph > _LH) ph = _LH - py;
+        if (pw <= 0 || ph <= 0) return nullptr;
+        bool flip = _orient == 2;
+        outArea.x = flip ? PHYS_WIDTH - (px + pw) : px;
+        outArea.y = flip ? PHYS_HEIGHT - (py + ph) : py;
+        outArea.width = pw;
+        outArea.height = ph;
+        int stride = (pw + 1) / 2;
+        uint8_t* out = (uint8_t*)malloc((size_t)stride * ph);
+        if (!out) return nullptr;
+        memset(out, 0xFF, (size_t)stride * ph);
+        for (int j = 0; j < ph; j++) {
+            int orow = flip ? ph - 1 - j : j;
+            uint8_t* dst = out + orow * stride;
+            for (int i = 0; i < pw; i++) {
+                uint8_t v = pget(px + i, py + j);
+                int oc = flip ? pw - 1 - i : i;
+                if (oc & 1) dst[oc / 2] = (dst[oc / 2] & 0x0F) | (v << 4);
+                else        dst[oc / 2] = (dst[oc / 2] & 0xF0) | v;
+            }
+        }
+        return out;
+    }
     // Clamp to portrait bounds
     if (px < 0) { pw += px; px = 0; }
     if (py < 0) { ph += py; py = 0; }
@@ -678,12 +726,24 @@ int display_font_ascender() {
 }
 
 int display_width() {
-    return PORTRAIT_W;
+    return _LW;
 }
 
 int display_height() {
-    return PORTRAIT_H;
+    return _LH;
 }
+
+void display_set_orientation(int o) {
+    if (o < 0 || o > 2) o = 0;
+    if (o == _orient) return;
+    _orient = o;
+    _LW = o ? PHYS_WIDTH : PORTRAIT_W;
+    _LH = o ? PHYS_HEIGHT : PORTRAIT_H;
+    if (_pfb) memset(_pfb, 0xFF, PORTRAIT_W * PORTRAIT_H / 2);   // старий вміст в іншій геометрії — сміття
+    Serial.printf("Display: орієнтація %d (%dx%d)\n", o, _LW, _LH);
+}
+
+int display_orientation() { return _orient; }
 
 void display_set_font_size(int sizeLevel) {
     // Legacy: maps old 0/1/2 to new levels, always sans

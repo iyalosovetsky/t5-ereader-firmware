@@ -25,6 +25,7 @@ static const int NUM_FONT_SIZES = 5;
 static const char* lineSpacingNames[] = {"Щільно", "Звичайно", "Вільно", "Просторо", "Дуже вільно"};
 static const char* libraryViewNames[] = {"Список", "Обкладинки"};
 static const char* librarySortNames[] = {"Назва", "Автор", "Нещодавні", "Розмір"};
+static const char* orientationNames[] = {"Книжкова", "Альбомна", "Альбомна 180°"};
 static const int sleepOptions[] = {2, 5, 10, 15, 30};
 static const int NUM_SLEEP_OPTIONS = 5;
 static const int refreshOptions[] = {1, 2, 4, 6, 10};
@@ -54,6 +55,7 @@ static int findRefreshIdx() {
 
 void ui_settings_draw(bool& settingsFromLibrary) {
     display_fill_screen(15);
+    display_set_font_size(2);     // шрифт інтерфейсу: з книжки сюди приходять із шрифтом книжки
     drawHeader(settingsPage == 0 ? "Налаштування: читання" : "Налаштування: пристрій");
 
     Settings& s = settings_get();
@@ -126,6 +128,15 @@ void ui_settings_draw(bool& settingsFromLibrary) {
         const char* pnLabel = s.showPageNumbers ? "[ УВІМК ]" : "[ ВИМК ]";
         int pnw = display_text_width(pnLabel);
         display_draw_text(W - MARGIN_X - pnw, y + FONT_H - 4, pnLabel, 3);
+        display_draw_hline(MARGIN_X, y + SETTINGS_ROW_H - 4, W - MARGIN_X * 2, 12);
+        y += SETTINGS_ROW_H;
+
+        // Орієнтація книжки (бібліотека, налаштування й сон лишаються книжковими)
+        display_draw_text(labelX, y + FONT_H - 4, "Читати", 0);
+        char orLabel[40];
+        snprintf(orLabel, sizeof(orLabel), "< %s >", orientationNames[min((int)s.readerOrientation, 2)]);
+        int orw = display_text_width(orLabel);
+        display_draw_text(W - MARGIN_X - orw, y + FONT_H - 4, orLabel, 3);
         display_draw_hline(MARGIN_X, y + SETTINGS_ROW_H - 4, W - MARGIN_X * 2, 12);
         y += SETTINGS_ROW_H;
     } else {
@@ -276,7 +287,7 @@ AppState ui_settings_touch(int x, int y, BookReader& reader, void (*enterSleepCb
     // Determine which row was tapped
     int row = (y - rowY) / SETTINGS_ROW_H;
     bool rightSide = (x > W / 2);
-    int rowCount = settingsPage == 0 ? 8 : 7;
+    int rowCount = settingsPage == 0 ? 9 : 7;
 
     if (row >= 0 && row < rowCount) {
         if (settingsPage == 0) {
@@ -328,6 +339,9 @@ AppState ui_settings_touch(int x, int y, BookReader& reader, void (*enterSleepCb
                 case 7: // Page Numbers
                     s.showPageNumbers = !s.showPageNumbers;
                     break;
+                case 8: // Орієнтація читання
+                    s.readerOrientation = (s.readerOrientation + (rightSide ? 1 : 2)) % 3;
+                    break;
             }
         } else {
             switch (row) {
@@ -358,6 +372,7 @@ AppState ui_settings_touch(int x, int y, BookReader& reader, void (*enterSleepCb
                     break;
                 case 6: // Firmware Update
                     return STATE_OTA_CHECK;
+
             }
         }
         return STATE_SETTINGS;

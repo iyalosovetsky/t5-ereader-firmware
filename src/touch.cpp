@@ -1,6 +1,7 @@
 #include "touch.h"
 #include "config.h"
 #include <Wire.h>
+#include "display.h"
 #include <TouchDrvGT911.hpp>
 
 static TouchDrvGT911 _touch;
@@ -91,7 +92,11 @@ bool touch_read(TouchPoint &pt) {
     // Convert to portrait using inverse of display rotation
     // (display: portrait px,py → landscape lx=py, ly=(PW-1)-px).
     // Inverse: portrait_x = (PW-1) - landscape_y, portrait_y = landscape_x.
-    pt.x = (PORTRAIT_W - 1) - y[0];
-    pt.y = x[0];
+    // Альбомна орієнтація (лише екран читання): дотик — у координатах панелі, обернена — дзеркально.
+    switch (display_orientation()) {
+        case 1:  pt.x = x[0]; pt.y = y[0]; break;
+        case 2:  pt.x = (PHYS_WIDTH - 1) - x[0]; pt.y = (PHYS_HEIGHT - 1) - y[0]; break;
+        default: pt.x = (PORTRAIT_W - 1) - y[0]; pt.y = x[0]; break;
+    }
     return true;
 }

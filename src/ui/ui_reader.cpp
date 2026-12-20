@@ -9,20 +9,21 @@
 #include "config.h"
 
 // ─── Layout constants (matching main.cpp) ───────────────────────────
-static const int W = PORTRAIT_W;
-static const int H = PORTRAIT_H;
+// Розмір екрана — логічний: книжкова 540×960 або альбомна 960×540 (налаштування «Читати»)
+#define W (display_width())
+#define H (display_height())
 static const int FONT_H = 50;  // UI font height (medium FiraSans advance_y)
 
 // Touch zones for reader (portrait)
-static const int TOUCH_LEFT  = W / 3;
-static const int TOUCH_RIGHT = W * 2 / 3;
+#define TOUCH_LEFT  (W / 3)
+#define TOUCH_RIGHT (W * 2 / 3)
 
 // Menu/list item height
 static const int MENU_ITEM_H = FONT_H + 24;
 
 // Menu item Y positions for touch detection
 static const int MENU_START_Y = 280;  // dropped ~8mm to avoid overlapping header
-static const int LIST_NAV_Y = H - FOOTER_HEIGHT - FONT_H - 8;
+#define LIST_NAV_Y (H - FOOTER_HEIGHT - FONT_H - 8)
 
 static bool s_gotoPercentMode = false;
 static int s_gotoValue = 1;
@@ -288,6 +289,14 @@ AppState ui_reader_touch(int x, int y, bool isLongPress,
 // Menu overlay
 // ═══════════════════════════════════════════════════════════════════
 
+// Де стоїть i-й пункт меню: x — лівий край комірки (текст із відступом 30), y — базова лінія, cw — ширина комірки
+static void menuItemPos(int i, int& x, int& y, int& cw) {
+    int cols = W > H ? 3 : 1;
+    cw = (W - MARGIN_X * 2) / cols;
+    x = MARGIN_X + (i % cols) * cw;
+    y = MENU_START_Y + 40 + (i / cols) * MENU_ITEM_H;
+}
+
 void ui_reader_menu_draw(BookReader& reader) {
     display_fill_screen(15);
 
@@ -316,6 +325,9 @@ void ui_reader_menu_draw(BookReader& reader) {
     int pw = display_text_width(progStr);
     display_draw_text((W - pw) / 2, 130, progStr, 6);
 
+    // Статистика й оцінки — дрібнішим шрифтом: рядки через 30 px, шрифт меню (35 px) налазив рядок на рядок
+    display_push_font();
+    display_set_font_size(1);
     // Reading statistics line
     reader.updateReadingTime();
     uint32_t totalSec = reader.getTotalReadingTimeSec();
@@ -342,54 +354,42 @@ void ui_reader_menu_draw(BookReader& reader) {
     String bookEta = bkRem.length() ? String("До кінця книжки ") + bkRem : String("");
     int bew = display_text_width(bookEta.c_str());
     display_draw_text((W - bew) / 2, 225, bookEta.c_str(), 8);
+    display_pop_font();
 
     display_draw_hline(MARGIN_X, 255, W - MARGIN_X * 2, 10);
 
-    // Menu items
-    int y = MENU_START_Y + 40;
-    const int indent = MARGIN_X + 30;
-
-    if (reader.hasNavigationHistory()) {
-        display_draw_text(indent, y, "Назад", 0);
-        display_draw_hline(MARGIN_X, y + 18, W - MARGIN_X * 2, 12);
-        y += MENU_ITEM_H;
-    }
-
-    display_draw_text(indent, y, "Перейти…", 0);
-    display_draw_hline(MARGIN_X, y + 18, W - MARGIN_X * 2, 12);
-    y += MENU_ITEM_H;
-
-    display_draw_text(indent, y, "Зміст", 0);
-    display_draw_hline(MARGIN_X, y + 18, W - MARGIN_X * 2, 12);
-    y += MENU_ITEM_H;
-
+    // Пункти меню: книжкова — стовпчиком, альбомна — трьома колонками (висоти 540 на стовпчик не вистачає)
     char bmLabel[32];
     snprintf(bmLabel, sizeof(bmLabel), "Закладки (%d)", reader.getBookmarks().size());
-    display_draw_text(indent, y, bmLabel, 0);
-    display_draw_hline(MARGIN_X, y + 18, W - MARGIN_X * 2, 12);
-    y += MENU_ITEM_H;
-
-    display_draw_text(indent, y, "Налаштування", 0);
-    display_draw_hline(MARGIN_X, y + 18, W - MARGIN_X * 2, 12);
-    y += MENU_ITEM_H;
-
-    display_draw_text(indent, y, "Бібліотека", 0);
-    display_draw_hline(MARGIN_X, y + 18, W - MARGIN_X * 2, 12);
-    y += MENU_ITEM_H;
-
-    display_draw_text(indent, y, "Довідка", 0);
-    display_draw_hline(MARGIN_X, y + 18, W - MARGIN_X * 2, 12);
-    y += MENU_ITEM_H;
+    const char* items[7];
+    int n = 0;
+    if (reader.hasNavigationHistory()) items[n++] = "Назад";
+    items[n++] = "Перейти…";
+    items[n++] = "Зміст";
+    items[n++] = bmLabel;
+    items[n++] = "Налаштування";
+    items[n++] = "Бібліотека";
+    items[n++] = "Довідка";
+    for (int i = 0; i < n; i++) {
+        int x, y, cw;
+        menuItemPos(i, x, y, cw);
+        int tx = W > H ? x + (cw - display_text_width(items[i])) / 2 : x + 30;   // альбомна — посередині комірки
+        display_draw_text(tx, y, items[i], 0);
+        display_draw_hline(x, y + 18, cw - (W > H ? 16 : 0), 12);
+    }
 
     // Hint at bottom
     const char* hint = "Торкніться поза меню";
     int hw = display_text_width(hint);
+    bool land = W > H;
     if (reader.isCurrentPageBookmarked()) {
         const char* mark = "Ця сторінка в закладках";
         int mw = display_text_width(mark);
-        display_draw_text((W - mw) / 2, H - 132, mark, 6);
+        if (land) display_draw_text(MARGIN_X, H - 14, mark, 6);
+        else display_draw_text((W - mw) / 2, H - 132, mark, 6);
     }
-    display_draw_text((W - hw) / 2, H - 100, hint, 10);
+    if (land) display_draw_text(W - MARGIN_X - hw, H - 14, hint, 10);
+    else display_draw_text((W - hw) / 2, H - 100, hint, 10);
 
     display_update_fast();
     setNeedsRedraw(false);
@@ -397,14 +397,18 @@ void ui_reader_menu_draw(BookReader& reader) {
 
 AppState ui_reader_menu_touch(int x, int y, BookReader& reader,
                               ReaderRefreshState& refresh) {
-    (void)x;
     // Text is drawn at baseline Y — visible glyphs extend ~FONT_H above baseline.
     // Shift touch zone up so it aligns with what the user sees.
-    int zoneTop = MENU_START_Y + 40 - FONT_H;
-    int row = (y - zoneTop) / MENU_ITEM_H;
     int rowCount = reader.hasNavigationHistory() ? 7 : 6;
+    int row = -1;
+    for (int i = 0; i < rowCount; i++) {
+        int ix, iy, cw;
+        menuItemPos(i, ix, iy, cw);
+        bool inX = W <= H || (x >= ix && x < ix + cw);   // книжкова: увесь рядок, як і раніше
+        if (inX && y >= iy - FONT_H && y < iy - FONT_H + MENU_ITEM_H) { row = i; break; }
+    }
 
-    if (y >= zoneTop && y < zoneTop + MENU_ITEM_H * rowCount) {
+    if (row >= 0) {
         refresh.fastRefresh = false;
         int base = 0;
         if (reader.hasNavigationHistory()) {
@@ -452,9 +456,12 @@ void ui_reader_goto_draw(BookReader& reader) {
     display_fill_screen(15);
     drawHeader("Перейти…", true);
 
+    // Книжкова — стовпчиком; альбомна (висота 540) — щільніше, «Відсоток» і «Перейти» в одному рядку
+    bool land = W > H;
+    int ySub = land ? 110 : 130, yVal = land ? 180 : 220, yBtn = land ? 262 : 320, yMode = land ? 370 : 420;
     String subtitle = s_gotoPercentMode ? "Відсоток" : "Приблизна сторінка";
     int sw = display_text_width(subtitle.c_str());
-    display_draw_text((W - sw) / 2, 130, subtitle.c_str(), 8);
+    display_draw_text((W - sw) / 2, ySub, subtitle.c_str(), 8);
 
     char valueBuf[32];
     if (s_gotoPercentMode) {
@@ -463,21 +470,26 @@ void ui_reader_goto_draw(BookReader& reader) {
         snprintf(valueBuf, sizeof(valueBuf), "%d / %d", s_gotoValue, reader.getApproxBookPageCount());
     }
     int vw = display_text_width(valueBuf);
-    display_draw_text((W - vw) / 2, 220, valueBuf, 0);
+    display_draw_text((W - vw) / 2, yVal, valueBuf, 0);
 
-    display_draw_text(MARGIN_X + 35, 320, "-10", 3);
-    display_draw_text(W / 2 - 55, 320, "-1", 3);
-    display_draw_text(W / 2 + 25, 320, "+1", 3);
-    display_draw_text(W - MARGIN_X - 90, 320, "+10", 3);
-    display_draw_hline(MARGIN_X, 340, W - MARGIN_X * 2, 12);
+    const char* lbl[4] = {"-10", "-1", "+1", "+10"};
+    for (int i = 0; i < 4; i++) {                         // кожна кнопка — посередині своєї чверті (там і дотик)
+        int lw = display_text_width(lbl[i]);
+        display_draw_text(W * (2 * i + 1) / 8 - lw / 2, yBtn, lbl[i], 3);
+    }
+    display_draw_hline(MARGIN_X, yBtn + 20, W - MARGIN_X * 2, 12);
 
     const char* modeLbl = s_gotoPercentMode ? "[ Відсоток ]" : "[ Сторінка ]";
     int mw = display_text_width(modeLbl);
-    display_draw_text((W - mw) / 2, 420, modeLbl, 6);
-
     const char* goLbl = "[ Перейти ]";
     int gw = display_text_width(goLbl);
-    display_draw_text((W - gw) / 2, 520, goLbl, 4);
+    if (land) {
+        display_draw_text(W / 4 - mw / 2, yMode, modeLbl, 6);
+        display_draw_text(W * 3 / 4 - gw / 2, yMode, goLbl, 4);
+    } else {
+        display_draw_text((W - mw) / 2, yMode, modeLbl, 6);
+        display_draw_text((W - gw) / 2, 520, goLbl, 4);
+    }
 
     drawBottomBar("[ До читання ]");
     display_update();
@@ -492,7 +504,8 @@ AppState ui_reader_goto_touch(int x, int y, BookReader& reader,
         return STATE_READER;
     }
 
-    if (y >= 280 && y <= 350) {
+    bool land = W > H;
+    if (land ? (y >= 210 && y <= 300) : (y >= 280 && y <= 350)) {
         if (x < W / 4) adjustGotoValue(reader, -10);
         else if (x < W / 2) adjustGotoValue(reader, -1);
         else if (x < (W * 3) / 4) adjustGotoValue(reader, 1);
@@ -501,14 +514,14 @@ AppState ui_reader_goto_touch(int x, int y, BookReader& reader,
         return STATE_GOTO;
     }
 
-    if (y >= 380 && y <= 450) {
+    if (land ? (y >= 320 && y <= 410 && x < W / 2) : (y >= 380 && y <= 450)) {
         s_gotoPercentMode = !s_gotoPercentMode;
         s_gotoValue = s_gotoPercentMode ? reader.getApproxBookPercent() : reader.getApproxBookPage();
         setNeedsRedraw(true);
         return STATE_GOTO;
     }
 
-    if (y >= 480 && y <= 560) {
+    if (land ? (y >= 320 && y <= 410 && x >= W / 2) : (y >= 480 && y <= 560)) {
         bool jumped = s_gotoPercentMode
             ? reader.jumpToBookProgressPercent(s_gotoValue, true)
             : reader.jumpToApproxBookPage(s_gotoValue, true);
@@ -537,8 +550,17 @@ static int tocCurrentEntry(BookReader& reader) {
     return best;
 }
 
+// Скільки рядків списку (зміст, закладки) на сторінці: коли все не влазить, під «‹ 1–5 з 16 Далі ›» — окремий рядок
+// (в альбомній 5-й пункт налазив на навігацію)
+static int listRows(int total) {
+    const int top = HEADER_HEIGHT + MARGIN_Y;
+    int rows = (H - top - FOOTER_HEIGHT - MARGIN_Y) / MENU_ITEM_H;
+    if (total > rows) rows = max(1, (LIST_NAV_Y - 36 + 8 - top) / MENU_ITEM_H);
+    return rows;
+}
+
 void ui_reader_toc_open(BookReader& reader, int& tocScroll) {
-    int maxVisible = (H - (HEADER_HEIGHT + MARGIN_Y) - FOOTER_HEIGHT - MARGIN_Y) / MENU_ITEM_H;
+    int maxVisible = listRows(reader.getTocCount());
     int cur = tocCurrentEntry(reader);
     tocScroll = (cur > 0 && maxVisible > 0) ? (cur / maxVisible) * maxVisible : 0;
 }
@@ -549,7 +571,7 @@ void ui_reader_toc_draw(BookReader& reader, int& tocScroll) {
 
     int y = HEADER_HEIGHT + MARGIN_Y;
     int totalEntries = reader.getTocCount();
-    int maxVisible = (H - y - FOOTER_HEIGHT - MARGIN_Y) / MENU_ITEM_H;
+    int maxVisible = listRows(totalEntries);
     int currentEntry = tocCurrentEntry(reader);
 
     for (int i = tocScroll; i < totalEntries && i < tocScroll + maxVisible; i++) {
@@ -633,7 +655,7 @@ AppState ui_reader_toc_touch(int x, int y, BookReader& reader,
 
     int listY = HEADER_HEIGHT + MARGIN_Y;
     int totalEntries = reader.getTocCount();
-    int maxVisible = (H - listY - FOOTER_HEIGHT - MARGIN_Y) / MENU_ITEM_H;
+    int maxVisible = listRows(totalEntries);
 
     if (totalEntries > maxVisible && y >= LIST_NAV_Y - 8 && y < H - FOOTER_HEIGHT) {
         if (x < W / 3 && tocScroll > 0) {
@@ -699,7 +721,7 @@ void ui_reader_bookmarks_draw(BookReader& reader, int& bmScroll) {
         int hw = display_text_width(hint);
         display_draw_text((W - hw) / 2, cy + FONT_H + 8, hint, 8);
     } else {
-        int maxVisible = (H - y - FOOTER_HEIGHT - MARGIN_Y) / MENU_ITEM_H;
+        int maxVisible = listRows((int)bmarks.size());
 
         for (int i = bmScroll; i < (int)bmarks.size() && i < bmScroll + maxVisible; i++) {
             String label = String(i + 1) + ". " + bmarks[i].label;
@@ -752,7 +774,7 @@ AppState ui_reader_bookmarks_touch(int x, int y, BookReader& reader,
     if (bmarks.empty()) return STATE_BOOKMARKS;
 
     int listY = HEADER_HEIGHT + MARGIN_Y;
-    int maxVisible = (H - listY - FOOTER_HEIGHT - MARGIN_Y) / MENU_ITEM_H;
+    int maxVisible = listRows((int)bmarks.size());
 
     if ((int)bmarks.size() > maxVisible && y >= LIST_NAV_Y - 8 && y < H - FOOTER_HEIGHT) {
         if (x < W / 3 && bmScroll > 0) {
@@ -802,7 +824,7 @@ AppState ui_reader_bookmarks_touch(int x, int y, BookReader& reader,
 
 // ─── Гортання списків кнопками (ті самі кроки, що й «‹ ›» на екрані) ──────────
 static bool listTurn(int total, int& scroll, int delta) {
-    int maxVisible = (H - (HEADER_HEIGHT + MARGIN_Y) - FOOTER_HEIGHT - MARGIN_Y) / MENU_ITEM_H;
+    int maxVisible = listRows(total);
     if (maxVisible <= 0 || total <= maxVisible) return false;
     int was = scroll;
     if (delta > 0 && scroll + maxVisible < total) scroll = min(max(0, total - maxVisible), scroll + maxVisible);

@@ -30,13 +30,16 @@ const void* display_font_for(int sizeLevel, bool serif);
 int  display_text_width_in(const void* font, const char* text);
 int  display_font_height_in(const void* font);
 int  display_font_ascender();
-int  display_width();
+int  display_width();                 // логічна ширина: 540 у книжковій орієнтації, 960 в альбомній
 int  display_height();
 void display_set_font_size(int sizeLevel);        // 0-6: XS,S,M,ML,L,XL,XXL (legacy, sans only)
 void display_set_font(int sizeLevel, bool serif);  // 0-6 size level, serif/sans toggle
 void display_push_font();             // зберегти поточний шрифт (індикатор поверх верстки)
 void display_pop_font();              // повернути збережений
 void display_power_off();
+// Орієнтація кадру: 0 — книжкова, 1 — альбомна, 2 — альбомна на 180°. Зміна очищає кадр.
+void display_set_orientation(int o);
+int  display_orientation();
 // Кнопка BOOT (GPIO0 = CFG_STR панелі): читати лише між оновленнями екрана
 void display_boot_button_init();
 bool display_boot_button_pressed();             // ensure EPD power rail is off
