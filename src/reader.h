@@ -107,6 +107,10 @@ public:
     // Спільна позиція з домашнім сервером (sync.cpp): цитата з верху сторінки
     String pageQuote() const;
     bool jumpToQuote(int spine, const String& quote);
+    // Після перерозкладки (шрифт, нова версія розкладки) — на сторінку, що починається з цього тексту
+    bool restoreByQuote(const String& quote);
+    bool pageStartsWith(const String& quote) const;
+    bool layoutRebuilt() const { return _layoutRebuilt; }
     bool syncPull();    // синхронно: новіша позиція з сервера → перейти
     bool applyRemotePos(const RemotePos& r);   // позиція, яку привезла фонова задача → перейти, якщо новіша
     bool takeSyncPending() { bool p = _syncPending; _syncPending = false; return p; }   // щойно відкрили
@@ -143,6 +147,8 @@ private:
     std::map<int, int> _imageLines;
     double _syncT = 0;          // час на сервері останньої синхронізованої позиції
     String _syncQuote;          // її цитата
+    String _topQuote;           // початок сторінки, на якій зупинились (progress top_q) — номер сторінки після перерозкладки бреше
+    bool _layoutRebuilt = false; // розділ щойно розкладено наново (кешу рядків не було)
     bool _userMoved = false;    // гортали після відкриття чи останньої синхронізації
     bool _syncPending = false;  // відкрили книжку з номером Calibre — main.cpp запустить фонову синхронізацію
     String lineCacheBase(int chapter);

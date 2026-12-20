@@ -259,9 +259,11 @@ AppState ui_settings_touch(int x, int y, BookReader& reader, void (*enterSleepCb
         if (reader.getTitle().length() > 0) {
             int savedChapter = reader.getCurrentChapter();
             int savedPage = reader.getCurrentPage();
+            String top = reader.pageQuote();             // шрифт чи інтервал змінились — номер сторінки вже не той текст
             reader.recalculateLayout();
             reader.jumpToChapter(savedChapter);
             reader.restorePage(savedPage);
+            if (!reader.pageStartsWith(top)) reader.restoreByQuote(top);
             return STATE_READER;
         } else {
             return STATE_LIBRARY;

@@ -82,6 +82,11 @@ bool BookReader::openBook(const char* filepath) {
     debug_trace_mark("reader:openBook:after_loadProgress", String(_currentChapter) + ":" + String(_currentPage));
     loadChapter(_currentChapter);
     debug_trace_mark("reader:openBook:after_loadChapter", String(_currentChapter));
+    if (_topQuote.length() && !pageStartsWith(_topQuote)) {   // розкладка змінилась — сторінка за текстом, а не за номером
+        int was = _currentPage;
+        bool ok = restoreByQuote(_topQuote);
+        Serial.printf("OPEN: розкладка інша — сторінка %d → %d (%s)\n", was, _currentPage, ok ? "за текстом" : "текст не знайдено");
+    }
     _userMoved = false;
     _syncPending = sync_book_id(_filepath) >= 0;   // позицію з сервера main.cpp бере у фоні (sync_pull_async)
 
@@ -178,6 +183,7 @@ void BookReader::loadChapter(int chapter) {
     String cacheBase = lineCacheBase(chapter);
     _lineCachePath = cacheBase + ".txt";
     unsigned long tLoad0 = millis();
+    _layoutRebuilt = false;
     if (loadLineIndex(cacheBase + ".idx")) {
         paginateLines();
         _totalPages = _pages.size();
@@ -210,6 +216,7 @@ void BookReader::loadChapter(int chapter) {
     debug_trace_mark("reader:loadChapter:before_wrap", String(text.length()));
     wrapTextToFile(text);
     saveLineIndex(cacheBase + ".idx");
+    _layoutRebuilt = true;
     unsigned long tLoad2 = millis();
     debug_trace_mark("reader:loadChapter:after_wrap", String(_totalLines));
     text = String();  // free source text
@@ -338,7 +345,7 @@ String BookReader::readLineFromCache(int lineIndex) {
 // extraction and wrapping (a 1 MB chapter: ~12 s → well under 1 s).
 
 static const uint32_t LINE_INDEX_MAGIC = 0x3149434C;   // "LCI1"
-static const uint32_t LINE_CACHE_VERSION = 4;          // bump when wrapping changes (3: розділи — частини великих документів; 4: PNG-картинки замість «[Зображення]»)
+static const uint32_t LINE_CACHE_VERSION = 5;          // bump when wrapping changes (3: розділи — частини великих документів; 4: PNG-картинки замість «[Зображення]»; 5: переноси)
 
 String BookReader::lineCacheBase(int chapter) {
     const Settings& s = settings_get();
@@ -480,6 +487,82 @@ LayoutParams BookReader::layoutParams(bool showProgress) {
 
 // Розбити текст розділу на рядки у файл кешу. Лише явні параметри (шрифт, ширина…) — працює і з фонової
 // задачі (prefetch), не чіпаючи поточний шрифт екрана й поля BookReader. false — скасовано.
+// ─── Прості переноси за складами (як у читалці PicoCalc, app/reader.py) ─────────────────────────
+// Розрив word[:p] | word[p:]: по обидва боки щонайменше дві літери й голосна; ніколи перед ь/ъ/й чи апострофом;
+// голосна | приголосна+голосна, приголосна | приголосна, голосна | голосна, або після дефіса в самому слові.
+static bool hyIsVowel(uint32_t c) {
+    switch (c) {
+        case 0x430: case 0x435: case 0x454: case 0x438: case 0x456: case 0x457: case 0x43E: case 0x443:
+        case 0x44E: case 0x44F: case 0x44B: case 0x44D: case 0x451:                       // а е є и і ї о у ю я ы э ё
+        case 0x410: case 0x415: case 0x404: case 0x418: case 0x406: case 0x407: case 0x41E: case 0x423:
+        case 0x42E: case 0x42F: case 0x42B: case 0x42D: case 0x401:
+        case 'a': case 'e': case 'i': case 'o': case 'u': case 'y':
+        case 'A': case 'E': case 'I': case 'O': case 'U': case 'Y':
+            return true;
+    }
+    return false;
+}
+static bool hyIsApos(uint32_t c) { return c == '\'' || c == 0x2019 || c == 0x2BC; }
+static bool hyIsAlpha(uint32_t c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0x24F && c != 0xD7 && c != 0xF7) ||
+           (c >= 0x400 && c <= 0x4FF);
+}
+static bool hyNoLineStart(uint32_t c) {
+    return c == 0x44C || c == 0x44A || c == 0x439 || c == 0x42C || c == 0x42A || c == 0x419 || hyIsApos(c);
+}
+
+// Найдовший склад-префікс слова, що разом із «-» влазить у avail px: cut — скільки байтів забрати, shown — що надрукувати
+static bool hyphenate(const String& word, const void* font, int avail, int& cut, String& shown) {
+    if (avail <= 0) return false;
+    uint32_t cp[64];
+    uint16_t off[65];
+    int n = 0;
+    const uint8_t* p = (const uint8_t*)word.c_str();
+    int len = word.length(), i = 0;
+    while (i < len && n < 64) {
+        uint32_t c; int l;
+        if (p[i] < 0x80) { c = p[i]; l = 1; }
+        else if ((p[i] & 0xE0) == 0xC0) { c = p[i] & 0x1F; l = 2; }
+        else if ((p[i] & 0xF0) == 0xE0) { c = p[i] & 0x0F; l = 3; }
+        else { c = p[i] & 0x07; l = 4; }
+        if (i + l > len) break;
+        for (int k = 1; k < l; k++) c = (c << 6) | (p[i + k] & 0x3F);
+        off[n] = i;
+        cp[n++] = c;
+        i += l;
+    }
+    if (i < len || n < 4) return false;                  // задовге (понад 64 знаки) чи закоротке — не переносити
+    off[n] = len;
+    int alphaBefore[65];                                 // скільки літер у cp[0..p)
+    alphaBefore[0] = 0;
+    for (int k = 0; k < n; k++) alphaBefore[k + 1] = alphaBefore[k] + (hyIsAlpha(cp[k]) ? 1 : 0);
+    int vowelBefore[65];
+    vowelBefore[0] = 0;
+    for (int k = 0; k < n; k++) vowelBefore[k + 1] = vowelBefore[k] + (hyIsVowel(cp[k]) ? 1 : 0);
+    auto letter = [&](int k) { return hyIsAlpha(cp[k]) || hyIsApos(cp[k]); };
+    for (int q = n - 1; q >= 1; q--) {                   // праворуч наліво: найдовший префікс, що влазить
+        uint32_t a = cp[q - 1], b = cp[q];
+        int leftA = alphaBefore[q], rightA = alphaBefore[n] - alphaBefore[q];
+        bool ok = false;
+        if (a == '-') {
+            ok = leftA >= 2 && rightA >= 2;
+        } else if (letter(q - 1) && letter(q) && !hyNoLineStart(b) && !hyIsApos(a) && leftA >= 2 && rightA >= 2 &&
+                   vowelBefore[q] > 0 && vowelBefore[n] - vowelBefore[q] > 0) {
+            bool va = hyIsVowel(a), vb = hyIsVowel(b), vc = q + 1 < n && hyIsVowel(cp[q + 1]);
+            ok = (va && !vb && vc) || (!va && !vb) || (va && vb);
+        }
+        if (!ok) continue;
+        String s = word.substring(0, off[q]);
+        if (a != '-') s += '-';
+        if (display_text_width_in(font, s.c_str()) <= avail) {
+            cut = off[q];
+            shown = s;
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool wrapToFile(EpubParser& parser, const String& text, const String& txtPath, const LayoutParams& P,
                        LayoutResult& R) {
     // Ensure cache directory exists
@@ -560,12 +643,18 @@ static bool wrapToFile(EpubParser& parser, const String& text, const String& txt
             }
         }
 
-        // Word-wrap the paragraph
-        String currentLine;
-        int currentWidth = 0;
+        // Word-wrap the paragraph: слово, що не влазить, — переносом за складами (як у читалці PicoCalc)
+        String currentLine = "   ";                  // відступ першого рядка абзацу
         int spaceWidth = display_text_width_in(P.font, " ");
-        int indentWidth = spaceWidth * 3;
-        bool firstLine = true;
+        int currentWidth = spaceWidth * 3;
+        bool lineHasWords = false;
+        auto flushLine = [&]() {
+            writeLine(f, R.offsets, currentLine);
+            R.totalLines++;
+            currentLine = "";
+            currentWidth = 0;
+            lineHasWords = false;
+        };
 
         int wStart = 0;
         int paraLen = paragraph.length();
@@ -576,54 +665,46 @@ static bool wrapToFile(EpubParser& parser, const String& text, const String& txt
             int wEnd = wStart;
             while (wEnd < paraLen && paragraph[wEnd] != ' ') wEnd++;
 
-            String word = paragraph.substring(wStart, wEnd);
-            int wordWidth = display_text_width_in(P.font, word.c_str());
-
-            if (currentLine.length() == 0) {
-                if (firstLine) { currentLine = "   "; currentWidth = indentWidth; }
-                if (currentWidth + wordWidth > P.maxWidth) {
-                    String partial = currentLine;
-                    int pw = currentWidth;
-                    // Split by whole UTF-8 sequences, never inside a Cyrillic letter
-                    for (int ci = 0; ci < (int)word.length(); ) {
-                        int cl = 1;
-                        while (ci + cl < (int)word.length() && ((uint8_t)word[ci + cl] & 0xC0) == 0x80) cl++;
-                        String ch = word.substring(ci, ci + cl);
-                        int cw = display_text_width_in(P.font, ch.c_str());
-                        if (pw + cw > P.maxWidth && partial.length() > 0) {
-                            writeLine(f, R.offsets, partial);
-                            R.totalLines++;
-                            firstLine = false;
-                            partial = "";
-                            pw = 0;
-                        }
-                        partial += ch;
-                        pw += cw;
-                        ci += cl;
-                    }
-                    if (partial.length() > 0) { currentLine = partial; currentWidth = pw; }
-                } else {
-                    currentLine += word;
-                    currentWidth += wordWidth;
-                    firstLine = false;
+            String rest = paragraph.substring(wStart, wEnd);
+            while (rest.length()) {
+                int sep = lineHasWords ? spaceWidth : 0;
+                int rw = display_text_width_in(P.font, rest.c_str());
+                if (currentWidth + sep + rw <= P.maxWidth) {
+                    if (lineHasWords) currentLine += ' ';
+                    currentLine += rest;
+                    currentWidth += sep + rw;
+                    lineHasWords = true;
+                    break;
                 }
-            } else if (currentWidth + spaceWidth + wordWidth <= P.maxWidth) {
-                currentLine += " " + word;
-                currentWidth += spaceWidth + wordWidth;
-            } else {
-                writeLine(f, R.offsets, currentLine);
-                R.totalLines++;
-                firstLine = false;
-                currentLine = word;
-                currentWidth = wordWidth;
+                int cut = 0;
+                String shown;
+                if (hyphenate(rest, P.font, P.maxWidth - currentWidth - sep, cut, shown)) {
+                    if (lineHasWords) currentLine += ' ';
+                    currentLine += shown;
+                    flushLine();
+                    rest = rest.substring(cut);
+                    continue;
+                }
+                if (lineHasWords) { flushLine(); continue; }   // усе слово — на наступний рядок
+                // і на порожньому рядку жоден склад не влазить: різати де завгодно, не всередині літери UTF-8
+                int ci = 0;
+                int pw = currentWidth;
+                while (ci < (int)rest.length()) {
+                    int cl = 1;
+                    while (ci + cl < (int)rest.length() && ((uint8_t)rest[ci + cl] & 0xC0) == 0x80) cl++;
+                    int cw = display_text_width_in(P.font, rest.substring(ci, ci + cl).c_str());
+                    if (pw + cw > P.maxWidth && ci > 0) break;
+                    pw += cw;
+                    ci += cl;
+                }
+                currentLine += rest.substring(0, ci);
+                flushLine();
+                rest = rest.substring(ci);
             }
             wStart = wEnd;
         }
 
-        if (currentLine.length() > 0) {
-            writeLine(f, R.offsets, currentLine);
-            R.totalLines++;
-        }
+        if (lineHasWords) flushLine();
 
         start = nl + 1;
     }
@@ -1004,6 +1085,11 @@ void BookReader::saveProgress() {
         doc["sync_t"] = _syncT;
         doc["sync_q"] = _syncQuote;
     }
+    {
+        String tq = pageQuote();
+        if (tq.length() == 0) tq = _topQuote;      // сторінка ще не на екрані — лишити збережене
+        if (tq.length()) doc["top_q"] = tq;
+    }
 
     // Cache invalidation: record EPUB file size so stale cache is discarded
     // if the file is replaced.
@@ -1068,6 +1154,7 @@ void BookReader::loadProgress() {
     _totalPagesRead = doc["pages_read"] | (uint32_t)0;
     _syncT = doc["sync_t"] | 0.0;
     _syncQuote = doc["sync_q"] | "";
+    _topQuote = doc["top_q"] | "";
 
     if (_currentChapter >= chapterCount) {
         _currentChapter = 0;
@@ -1122,6 +1209,18 @@ String BookReader::pageQuote() const {
         if (q.length() > 200) break;
     }
     return utf8Cut(q, 200);
+}
+
+bool BookReader::pageStartsWith(const String& quote) const {
+    String q = utf8Cut(sync_squash(quote), 40);
+    return q.length() > 0 && sync_squash(pageQuote()).startsWith(q);
+}
+
+bool BookReader::restoreByQuote(const String& quote) {
+    if (sync_squash(quote).length() < 16 || _currentChapter < 0) return false;
+    bool ok = jumpToQuote(_parser.spineOfChapter(_currentChapter), quote);
+    if (ok) notePageShown();
+    return ok;
 }
 
 bool BookReader::jumpToQuote(int spine, const String& quote) {
