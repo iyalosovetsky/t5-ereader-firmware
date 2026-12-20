@@ -25,8 +25,10 @@ public:
 
 private:
     FILE* _f = nullptr;
+    String _vfsPath;                 // для перевідкриття, якщо читання з картки зірвалось
     std::vector<ZipEntry> _entries;
     bool parseCentralDirectory();
+    uint8_t* readEntry(const ZipEntry& entry, size_t* outSize, const char** why);
 };
 
 // Прогрес розбору HTML розділу (0–100), для екрана «Відкриваю»

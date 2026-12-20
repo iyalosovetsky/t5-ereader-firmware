@@ -189,6 +189,7 @@ void BookReader::loadChapter(int chapter) {
     _lineCachePath = cacheBase + ".txt";
     unsigned long tLoad0 = millis();
     _layoutRebuilt = false;
+    _chapterFailed = false;
     if (loadLineIndex(cacheBase + ".idx")) {
         paginateLines();
         _totalPages = _pages.size();
@@ -211,16 +212,18 @@ void BookReader::loadChapter(int chapter) {
     Serial.printf("Chapter %d: text %d chars (heap: %d)\n",
                   chapter, (int)text.length(), (int)ESP.getFreeHeap());
 
-    if (text.length() == 0) {
-        Serial.printf("Chapter %d: empty text\n", chapter);
-        text = "[Не вдалося завантажити розділ]\n\nМожливо, він завеликий.";
+    _chapterFailed = text.length() == 0;
+    if (_chapterFailed) {
+        // Не кешуємо: інакше збій (зірване читання з картки) лишається назавжди — розділ розберемо наново
+        Serial.printf("Chapter %d: empty text — не кешую, наступного разу спробую знову\n", chapter);
+        text = "[Не вдалося завантажити розділ]\n\nГортніть назад і вперед — спробую ще раз.";
     }
 
     _currentChapterWordCount = countWords(text);
 
     debug_trace_mark("reader:loadChapter:before_wrap", String(text.length()));
     wrapTextToFile(text);
-    saveLineIndex(cacheBase + ".idx");
+    if (!_chapterFailed) saveLineIndex(cacheBase + ".idx");
     _layoutRebuilt = true;
     unsigned long tLoad2 = millis();
     debug_trace_mark("reader:loadChapter:after_wrap", String(_totalLines));
@@ -741,17 +744,20 @@ static void prefetchTask(void*) {
         EpubParser parser;
         if (!_bgCancel && parser.open(_bgBook.c_str()) && !parser.needsSplit()) {   // великі — вже поділені main
             String text = parser.getChapterText(_bgChapter);
-            if (text.length() == 0) text = "[Не вдалося завантажити розділ]\n\nМожливо, він завеликий.";
-            int words = countWords(text);
-            LayoutResult R;
-            inline_image_set_cancel(&_bgCancel);
-            ok = !_bgCancel && wrapToFile(parser, text, _bgBase + ".txt", _bgP, R) && !_bgCancel;
-            inline_image_set_cancel(nullptr);
-            text = String();
-            if (ok) ok = writeIndex(_bgBase + ".idx", _bgBase + ".txt", R.offsets, R.imageLines, R.totalLines, words);
-            lines = R.totalLines;
-            images = (int)R.imageLines.size();
-            if (!ok) { SD.remove(_bgBase + ".txt"); SD.remove(_bgBase + ".idx"); }
+            if (text.length() == 0) {                  // не кешувати збій: основний цикл розбере розділ сам
+                Serial.printf("PREFETCH: розділ %d — порожній текст, не кешую\n", _bgChapter);
+            } else {
+                int words = countWords(text);
+                LayoutResult R;
+                inline_image_set_cancel(&_bgCancel);
+                ok = !_bgCancel && wrapToFile(parser, text, _bgBase + ".txt", _bgP, R) && !_bgCancel;
+                inline_image_set_cancel(nullptr);
+                text = String();
+                if (ok) ok = writeIndex(_bgBase + ".idx", _bgBase + ".txt", R.offsets, R.imageLines, R.totalLines, words);
+                lines = R.totalLines;
+                images = (int)R.imageLines.size();
+                if (!ok) { SD.remove(_bgBase + ".txt"); SD.remove(_bgBase + ".idx"); }
+            }
         }
         parser.close();
     }
@@ -1205,6 +1211,7 @@ static String utf8Cut(const String& s, int maxBytes) {
 }
 
 String BookReader::pageQuote() const {
+    if (_chapterFailed) return "";         // текст помилки — не цитата: ні на сервер, ні в top_q
     String q;
     for (const auto& l : _currentPageLines) {
         if (inline_image_is_marker(l) || inline_image_is_continuation(l)) continue;

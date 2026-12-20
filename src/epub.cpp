@@ -1,6 +1,8 @@
 #include "epub.h"
 #include "miniz.h"
 #include <esp_rom_crc.h>
+#include <esp_heap_caps.h>
+#include <Preferences.h>
 #include <SD.h>
 #define z_stream     mz_stream
 #define Z_OK         MZ_OK
@@ -39,6 +41,7 @@ bool ZipReader::open(const char* path) {
 
     Serial.printf("ZIP: opening %s (vfs: %s)\n", path, vfsPath.c_str());
     _f = fopen(vfsPath.c_str(), "rb");
+    _vfsPath = vfsPath;
     if (!_f) {
         Serial.printf("ZIP: cannot open %s (errno %d)\n", vfsPath.c_str(), errno);
         return false;
@@ -150,57 +153,94 @@ static bool zipSeekToData(FILE* f, const ZipEntry& entry) {
     return fseek(f, dataOffset, SEEK_SET) == 0;
 }
 
+// Один запис архіву в пам'ять (PSRAM). why — причина невдачі, для журналу.
+uint8_t* ZipReader::readEntry(const ZipEntry& entry, size_t* outSize, const char** why) {
+    *outSize = 0;
+    if (!zipSeekToData(_f, entry)) { *why = "seek/local header"; return nullptr; }
+
+    if (entry.compression_method == 0) {
+        // STORED — just read directly
+        uint8_t* data = (uint8_t*)ps_malloc(entry.uncompressed_size + 1);
+        if (!data) { *why = "no memory"; return nullptr; }
+        if (fread(data, 1, entry.uncompressed_size, _f) != entry.uncompressed_size) {
+            free(data); *why = "short read"; return nullptr;
+        }
+        data[entry.uncompressed_size] = 0;
+        *outSize = entry.uncompressed_size;
+        return data;
+    }
+    if (entry.compression_method != 8) { *why = "unsupported compression"; return nullptr; }
+
+    // DEFLATE — inflate using zlib
+    uint8_t* compressed = (uint8_t*)ps_malloc(entry.compressed_size + 1);
+    if (!compressed) { *why = "no memory"; return nullptr; }
+    if (fread(compressed, 1, entry.compressed_size, _f) != entry.compressed_size) {
+        free(compressed); *why = "short read"; return nullptr;
+    }
+
+    uint8_t* data = (uint8_t*)ps_malloc(entry.uncompressed_size + 1);
+    if (!data) { free(compressed); *why = "no memory"; return nullptr; }
+
+    z_stream strm;
+    memset(&strm, 0, sizeof(strm));
+    strm.next_in   = compressed;
+    strm.avail_in  = entry.compressed_size;
+    strm.next_out  = data;
+    strm.avail_out = entry.uncompressed_size;
+
+    if (inflateInit2(&strm, -MAX_WBITS) != Z_OK) {
+        free(compressed); free(data); *why = "inflateInit"; return nullptr;
+    }
+    int ret = inflate(&strm, Z_FINISH);
+    inflateEnd(&strm);
+    free(compressed);
+
+    if (ret != Z_STREAM_END && ret != Z_OK) {
+        free(data);
+        *why = "inflate";
+        Serial.printf("ZIP: inflate ret=%d\n", ret);
+        return nullptr;
+    }
+
+    data[entry.uncompressed_size] = 0;
+    *outSize = entry.uncompressed_size;
+    return data;
+}
+
 uint8_t* ZipReader::readFile(const char* name, size_t* outSize) {
     *outSize = 0;
+    if (!_f) return nullptr;
 
     for (const auto& entry : _entries) {
         if (entry.name != name) continue;
-
-        if (!zipSeekToData(_f, entry)) return nullptr;
-
-        if (entry.compression_method == 0) {
-            // STORED — just read directly
-            uint8_t* data = (uint8_t*)ps_malloc(entry.uncompressed_size + 1);
-            if (!data) return nullptr;
-            fread(data, 1, entry.uncompressed_size, _f);
-            data[entry.uncompressed_size] = 0;
-            *outSize = entry.uncompressed_size;
-            return data;
-
-        } else if (entry.compression_method == 8) {
-            // DEFLATE — inflate using zlib
-            uint8_t* compressed = (uint8_t*)malloc(entry.compressed_size);
-            if (!compressed) return nullptr;
-            fread(compressed, 1, entry.compressed_size, _f);
-
-            uint8_t* data = (uint8_t*)ps_malloc(entry.uncompressed_size + 1);
-            if (!data) { free(compressed); return nullptr; }
-
-            z_stream strm;
-            memset(&strm, 0, sizeof(strm));
-            strm.next_in   = compressed;
-            strm.avail_in  = entry.compressed_size;
-            strm.next_out  = data;
-            strm.avail_out = entry.uncompressed_size;
-
-            if (inflateInit2(&strm, -MAX_WBITS) != Z_OK) {
-                free(compressed); free(data); return nullptr;
-            }
-            int ret = inflate(&strm, Z_FINISH);
-            inflateEnd(&strm);
-            free(compressed);
-
-            if (ret != Z_STREAM_END && ret != Z_OK) {
-                free(data);
-                return nullptr;
-            }
-
-            data[entry.uncompressed_size] = 0;
-            *outSize = entry.uncompressed_size;
-            return data;
+        const char* why = "";
+        uint8_t* data = readEntry(entry, outSize, &why);
+        if (data) return data;
+        // Читання з картки буває зривається (напр., поки поруч працює Wi-Fi чи інше завдання) — один повтор
+        // з перевідкритим файлом; причину — в журнал, щоб було видно, що сталось.
+        Serial.printf("ZIP: %s не прочиталось (%s, errno %d, heap %u, largest %u) — пробую ще раз\n", name, why,
+                      errno, (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+        if (_vfsPath.length()) {
+            fclose(_f);
+            _f = fopen(_vfsPath.c_str(), "rb");
+            if (!_f) { Serial.printf("ZIP: перевідкрити %s не вдалось\n", _vfsPath.c_str()); return nullptr; }
         }
-        break;
+        delay(50);
+        const char* why1 = why;
+        data = readEntry(entry, outSize, &why);
+        if (!data) Serial.printf("ZIP: %s не прочиталось і вдруге (%s)\n", name, why);
+        {   // слід у NVS (консоль: resets) — щоб причину було видно й тоді, коли кабель не підключений
+            Preferences d;
+            d.begin("diag", false);
+            d.putUInt("zipfail", d.getUInt("zipfail", 0) + 1);
+            d.putString("zip", String(_vfsPath.substring(_vfsPath.lastIndexOf('/') + 1)) + " | " + name + " | " +
+                               why1 + (data ? " → повтор ОК" : String(" → і вдруге: ") + why) +
+                               " | heap " + String((unsigned)ESP.getFreeHeap()));
+            d.end();
+        }
+        return data;
     }
+    Serial.printf("ZIP: %s немає в архіві\n", name);
     return nullptr;
 }
 

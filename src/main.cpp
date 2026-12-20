@@ -361,6 +361,8 @@ void debug_print_resets() {
     Preferences d;
     d.begin("diag", true);
     Serial.printf("RESETS sdfail=%u\n", (unsigned)d.getUInt("sdfail", 0));
+    if (d.getUInt("zipfail", 0))                 // збої читання розділу з EPUB (epub.cpp, ZipReader::readFile)
+        Serial.printf("RESETS zipfail=%u last: %s\n", (unsigned)d.getUInt("zipfail", 0), d.getString("zip", "").c_str());
     uint32_t n = d.getUInt("n", 0);
     for (uint32_t i = (n > 4 ? n - 4 : 1); i <= n; i++) {
         char key[4];
