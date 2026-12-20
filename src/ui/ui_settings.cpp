@@ -341,6 +341,7 @@ AppState ui_settings_touch(int x, int y, BookReader& reader, void (*enterSleepCb
                     break;
                 case 8: // Орієнтація читання
                     s.readerOrientation = (s.readerOrientation + (rightSide ? 1 : 2)) % 3;
+                    if (s.readerOrientation) s.lastLandscape = s.readerOrientation;
                     break;
             }
         } else {

@@ -361,7 +361,7 @@ void ui_reader_menu_draw(BookReader& reader) {
     // Пункти меню: книжкова — стовпчиком, альбомна — трьома колонками (висоти 540 на стовпчик не вистачає)
     char bmLabel[32];
     snprintf(bmLabel, sizeof(bmLabel), "Закладки (%d)", reader.getBookmarks().size());
-    const char* items[7];
+    const char* items[8];
     int n = 0;
     if (reader.hasNavigationHistory()) items[n++] = "Назад";
     items[n++] = "Перейти…";
@@ -370,6 +370,7 @@ void ui_reader_menu_draw(BookReader& reader) {
     items[n++] = "Налаштування";
     items[n++] = "Бібліотека";
     items[n++] = "Довідка";
+    items[n++] = "Повернути";
     for (int i = 0; i < n; i++) {
         int x, y, cw;
         menuItemPos(i, x, y, cw);
@@ -386,10 +387,10 @@ void ui_reader_menu_draw(BookReader& reader) {
         const char* mark = "Ця сторінка в закладках";
         int mw = display_text_width(mark);
         if (land) display_draw_text(MARGIN_X, H - 14, mark, 6);
-        else display_draw_text((W - mw) / 2, H - 132, mark, 6);
+        else display_draw_text((W - mw) / 2, H - 60, mark, 6);
     }
     if (land) display_draw_text(W - MARGIN_X - hw, H - 14, hint, 10);
-    else display_draw_text((W - hw) / 2, H - 100, hint, 10);
+    else display_draw_text((W - hw) / 2, H - 22, hint, 10);
 
     display_update_fast();
     setNeedsRedraw(false);
@@ -399,7 +400,7 @@ AppState ui_reader_menu_touch(int x, int y, BookReader& reader,
                               ReaderRefreshState& refresh) {
     // Text is drawn at baseline Y — visible glyphs extend ~FONT_H above baseline.
     // Shift touch zone up so it aligns with what the user sees.
-    int rowCount = reader.hasNavigationHistory() ? 7 : 6;
+    int rowCount = reader.hasNavigationHistory() ? 8 : 7;
     int row = -1;
     for (int i = 0; i < rowCount; i++) {
         int ix, iy, cw;
@@ -443,6 +444,21 @@ AppState ui_reader_menu_touch(int x, int y, BookReader& reader,
             case 5: // Довідка
                 setNeedsRedraw(true);
                 return STATE_HELP;
+            case 6: { // Повернути: книжкова ↔ альбомна (та з двох, що вмикали востаннє); сторінка — за текстом
+                Settings& st = settings_get();
+                if (st.readerOrientation) { st.lastLandscape = st.readerOrientation; st.readerOrientation = 0; }
+                else st.readerOrientation = st.lastLandscape ? st.lastLandscape : 1;
+                settings_save();
+                int ch = reader.getCurrentChapter(), pg = reader.getCurrentPage();
+                String top = reader.pageQuote();
+                reader.recalculateLayout();
+                reader.jumpToChapter(ch);
+                reader.restorePage(pg);
+                if (!reader.pageStartsWith(top)) reader.restoreByQuote(top);
+                refresh.chapterJump = true;               // інша геометрія — повне оновлення панелі
+                setNeedsRedraw(true);
+                return STATE_READER;
+            }
         }
     }
 
