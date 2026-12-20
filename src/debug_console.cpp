@@ -16,6 +16,7 @@
 #include "ff.h"
 #include "diskio.h"
 #include "library.h"
+#include "sync.h"
 #include <Wire.h>
 
 void debug_dump_page();
@@ -24,7 +25,7 @@ void debug_sd_drop(int holdSec, int fakeStatus);   // main.cpp
 void debug_jump(int spine, const String& quote);   // main.cpp
 void debug_print_resets();   // main.cpp
 void debug_deep_sleep(int sec);   // main.cpp
-void debug_splash(bool on);       // main.cpp
+void debug_splash(bool on, bool sleepView = false);       // main.cpp
 bool usb_host_active();   // main.cpp: current reader page lines
 
 extern "C" volatile uint32_t epd_i2s_timeouts, epd_rmt_timeouts, epd_task_fails, epd_frame_timeouts;
@@ -61,6 +62,8 @@ static void cmd(const String& c, int appState) {
         debug_deep_sleep(c.length() > 7 ? c.substring(7).toInt() : 20);
     } else if (c == "splash" || c == "unsplash") {   // стартовий екран лише в кадр — для знімка (shot)
         debug_splash(c == "splash");
+    } else if (c == "sleepview") {                    // екран сну з годинником лише в кадр; назад — unsplash
+        debug_splash(true, true);
     } else if (c == "page") {
         debug_dump_page();
         Serial.println("END");
@@ -249,6 +252,8 @@ static void cmd(const String& c, int appState) {
         if (lba) ok &= sd_write_raw(pdrv, sec, lba) && sd_write_raw(pdrv, sec, lba + 6);
         sdcard_uninit(pdrv);
         Serial.printf("SDWIPE %s mbr0 vbr=%u\n", ok ? "OK" : "ERR", (unsigned)lba);
+    } else if (c == "art") {                    // art — малюнки Кіри для сну зараз (не чекаючи 6 год)
+        Serial.printf("ART %s\n", sync_art_async(8) ? "START" : "BUSY");
     } else if (c == "state") {
         Serial.printf("STATE %d\n", appState);
     } else if (c.length()) {

@@ -10,6 +10,7 @@
 #include "config.h"
 #include "display.h"
 #include "image_tone.h"
+#include "ui/ui_status.h"
 
 static JPEGDEC g_jpeg;
 // Декодер PNG (~50 КБ з буфером на ширину 1024) — у PSRAM, не у внутрішній пам'яті
@@ -341,6 +342,8 @@ static bool render_default_sleep_screen() {
     int w2 = display_text_width(line2);
     display_draw_text((w - w2) / 2, h / 2 + 40, line2, 10);
 
+    ui_sleep_bar_draw();                 // годинник, дата й батарея вгорі
+
     display_update_sleep();
     return true;
 }
@@ -403,6 +406,7 @@ bool sleep_image_show_next() {
 
         if (ok) {
             Serial.printf("Sleep: rendered %s\n", path.c_str());
+            ui_sleep_bar_draw();                 // годинник, дата й батарея вгорі
             display_update_sleep();
             return true;
         }

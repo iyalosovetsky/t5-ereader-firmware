@@ -52,7 +52,7 @@ bool clock_from_rtc() {
     int hh = unbcd(r[2] & 0x3F), mm = unbcd(r[1] & 0x7F), ss = unbcd(r[0] & 0x7F);
     Serial.printf("RTC: %04d-%02d-%02d %02d:%02d:%02d UTC VL=%d наш=%d\n", y, mo, d, hh, mm, ss, vl, ours);
     if (vl || !ours || y < 2026 || mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 23 || mm > 59 || ss > 59) return false;
-    if (clock_valid()) return true;                    // після сну системний час іде сам
+    // і після сну: системний час у сні йде від RC-генератора ESP32 (похибка — відсотки), а PCF8563 — від кварцу
     struct timeval tv = {epochOf(y, mo - 1, d, hh, mm, ss), 0};
     settimeofday(&tv, nullptr);
     ensureTz();
@@ -166,4 +166,99 @@ bool ui_status_tick(int rightX, int baselineY, bool onDark, uint8_t bg, int size
     ui_status_draw(rightX, baselineY, onDark, size);
     display_update_reader_body(x, y, w, h, false);
     return true;
+}
+
+// ── Смуга сну: великий годинник, дата й батарея у верхніх SLEEP_BAR_H px ──
+// Малюється поверх картинки сну; кожні 10 хв плата прокидається на мить і оновлює лише цю смугу.
+static const int SLEEP_BAR_H = 112;
+int ui_sleep_bar_height() { return SLEEP_BAR_H; }
+
+static uint8_t fbGet(int x, int y) {
+    const uint8_t* fb = display_portrait_fb();
+    uint8_t b = fb[y * (display_width() / 2) + x / 2];
+    return (x & 1) ? (b & 0x0F) : (b >> 4);
+}
+
+// Текст шрифтом L, збільшений удвічі (білінійно — краї лишаються згладженими); top — верх великих літер ×2
+static int drawTextX2(int x, int top, const char* s, uint8_t fg) {
+    display_set_font_size(4);
+    int asc = display_font_ascender();
+    int w = display_text_width(s) + 2, h = asc + 2;
+    display_draw_text(x, top + asc, s, fg);
+    uint8_t* src = (uint8_t*)malloc(w * h);
+    if (!src) return w * 2;
+    for (int y = 0; y < h; y++)
+        for (int xx = 0; xx < w; xx++) src[y * w + xx] = fbGet(x + xx, top + y);
+    display_draw_filled_rect(x, top, w, h, 15);
+    for (int dy = 0; dy < 2 * h; dy++) {
+        float sy = (dy + 0.5f) / 2 - 0.5f;
+        int y0 = constrain((int)floorf(sy), 0, h - 1), y1 = min(y0 + 1, h - 1);
+        float fy = constrain(sy - y0, 0.0f, 1.0f);
+        for (int dx = 0; dx < 2 * w; dx++) {
+            float sx = (dx + 0.5f) / 2 - 0.5f;
+            int x0 = constrain((int)floorf(sx), 0, w - 1), x1 = min(x0 + 1, w - 1);
+            float fx = constrain(sx - x0, 0.0f, 1.0f);
+            float v = (src[y0 * w + x0] * (1 - fx) + src[y0 * w + x1] * fx) * (1 - fy) +
+                      (src[y1 * w + x0] * (1 - fx) + src[y1 * w + x1] * fx) * fy;
+            uint8_t g = (uint8_t)(v + 0.5f);
+            if (g < 15) display_draw_pixel(x + dx, top + dy, g);
+        }
+    }
+    free(src);
+    return w * 2;
+}
+
+void ui_sleep_bar_draw() {
+    static const char* WD[] = {"нд", "пн", "вт", "ср", "чт", "пт", "сб"};
+    static const char* MO[] = {"січня", "лютого", "березня", "квітня", "травня", "червня",
+                               "липня", "серпня", "вересня", "жовтня", "листопада", "грудня"};
+    int W = display_width();
+    display_push_font();
+    display_draw_filled_rect(0, 0, W, SLEEP_BAR_H, 15);
+    display_draw_hline(24, SLEEP_BAR_H - 2, W - 48, 9);
+    bool haveClock = clock_valid();
+    int timeRight = 22;
+    struct tm t = {};
+    if (haveClock) {
+        ensureTz();
+        time_t now = time(nullptr);
+        localtime_r(&now, &t);
+        char cs[8];
+        snprintf(cs, sizeof cs, "%d:%02d", t.tm_hour, t.tm_min);
+        timeRight = 22 + drawTextX2(22, 14, cs, 0);
+    }
+    // праворуч: батарея (значок і відсоток), під нею — день тижня й дата
+    int pct = battery_percent();
+    char ps[8];
+    snprintf(ps, sizeof ps, "%d%%", pct);
+    display_set_font_size(3);
+    int right = W - 26, base1 = 50;
+    int pw = display_text_width(ps);
+    display_draw_text(right - pw, base1, ps, 0);
+    const int BW = 52, BH = 26;
+    int bx = right - pw - 14 - 6 - BW, by = base1 - BH + 1;
+    display_draw_rect(bx, by, BW, BH, 0);
+    display_draw_rect(bx + 1, by + 1, BW - 2, BH - 2, 0);
+    display_draw_filled_rect(bx + BW, by + 7, 6, BH - 14, 0);
+    int fill = (BW - 8) * constrain(pct, 0, 100) / 100;
+    if (fill > 0) display_draw_filled_rect(bx + 4, by + 4, fill, BH - 8, 0);
+    // місяць — «читалка спить» (увімкнена показує годинник дрібно в заголовку)
+    {
+        const int R = 15, r = 13;
+        int cx = bx - 22 - R, cy = by + BH / 2;
+        if (cx - R > timeRight + 8) {
+            for (int y = -R; y <= R; y++)
+                for (int x = -R; x <= R; x++) {
+                    int dx = x - 8, dy = y + 5;
+                    if (x * x + y * y <= R * R && dx * dx + dy * dy > r * r) display_draw_pixel(cx + x, cy + y, 0);
+                }
+        }
+    }
+    if (haveClock) {
+        char ds[40];
+        snprintf(ds, sizeof ds, "%s, %d %s", WD[t.tm_wday], t.tm_mday, MO[t.tm_mon]);
+        display_set_font_size(2);
+        display_draw_text(right - display_text_width(ds), 92, ds, 3);
+    }
+    display_pop_font();
 }

@@ -17,3 +17,8 @@ int  ui_status_width(int size = 1);                    // скільки міс�
 void ui_status_draw(int rightX, int baselineY, bool onDark, int size = 1);
 // Раз на цикл: змінилась хвилина — перемалювати куток і оновити лише його. true — оновлено.
 bool ui_status_tick(int rightX, int baselineY, bool onDark, uint8_t bg, int size = 1);
+
+// Смуга сну (верхні ui_sleep_bar_height() px): великий годинник, дата, батарея — поверх картинки сну.
+// Оновлюється коротким пробудженням за таймером раз на 10 хв (main.cpp).
+int  ui_sleep_bar_height();
+void ui_sleep_bar_draw();
