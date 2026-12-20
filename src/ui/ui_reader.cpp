@@ -123,7 +123,7 @@ void ui_reader_draw(BookReader& reader, ReaderRefreshState& refresh) {
     // into the footer/progress bar.
     const auto& lines = reader.getPageLines();
     debug_trace_mark("ui_reader_draw:got_lines", String(lines.size()));
-    int bodyTop = s.fullscreen ? MARGIN_Y : HEADER_HEIGHT + MARGIN_Y;  // top edge of body area
+    int bodyTop = s.fullscreen ? FULLSCREEN_STRIP + MARGIN_Y : HEADER_HEIGHT + MARGIN_Y;  // top edge of body area
     int fontAscender = display_font_ascender();
     int bodyFontH = display_font_height();
     int lineHeight = (bodyFontH * LINE_SPACING_PCT[spacingLevel] + 99) / 100;
@@ -131,7 +131,7 @@ void ui_reader_draw(BookReader& reader, ReaderRefreshState& refresh) {
     int lineSpacing = lineHeight - bodyFontH;
     int lineH = bodyFontH + lineSpacing;
     int y = bodyTop + fontAscender;  // first baseline
-    int bodyBottom = s.fullscreen ? H - FULLSCREEN_BOTTOM - 2 : H - FOOTER_HEIGHT - 2;  // minimal guard above the footer area
+    int bodyBottom = s.fullscreen ? H - 2 : H - FOOTER_HEIGHT - 2;  // minimal guard above the footer area
 
     if (lines.empty()) {
         display_draw_text(marginX, y, "[Сторінка недоступна]", 6);
@@ -174,10 +174,10 @@ void ui_reader_draw(BookReader& reader, ReaderRefreshState& refresh) {
     }
     debug_trace_mark("ui_reader_draw:after_body");
 
-    // Без рамок: лише значок батареї в правому нижньому куті (без відсотків і годинника)
+    // Без рамок: лише значок батареї в правому верхньому куті, де стояла батарея в заголовку (без відсотків і годинника)
     if (s.fullscreen) {
         const int bw = 24, bh = 11;
-        int bx = W - marginX - bw - 3, by = H - bh - 3;
+        int bx = W - marginX - bw - 3, by = 6;
         int pct = battery_percent();
         display_draw_rect(bx, by, bw, bh, 6);
         display_draw_filled_rect(bx + bw, by + 3, 3, bh - 6, 6);

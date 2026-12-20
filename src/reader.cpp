@@ -123,7 +123,7 @@ void BookReader::recalculateLayout() {
     bool landscape = s.readerOrientation != 0;
     int screenW = landscape ? PHYS_WIDTH : PORTRAIT_W, screenH = landscape ? PHYS_HEIGHT : PORTRAIT_H;
     // Без рамок (тап унизу посередині): ні заголовка, ні нижнього рядка — лише смужка на значок батареї
-    int usableHeight = s.fullscreen ? screenH - FULLSCREEN_BOTTOM - MARGIN_Y * 2 - 4
+    int usableHeight = s.fullscreen ? screenH - FULLSCREEN_STRIP - MARGIN_Y * 2 - 4
                                     : screenH - HEADER_HEIGHT - FOOTER_HEIGHT - MARGIN_Y * 2 - 4;
     int usableWidth  = screenW - marginX * 2;
 
