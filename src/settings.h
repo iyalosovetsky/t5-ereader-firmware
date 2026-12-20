@@ -25,6 +25,7 @@ struct Settings {
     int    opdsActiveServer; // index of active OPDS server (default: 0)
     uint8_t readerOrientation; // книжка: 0 — книжкова, 1 — альбомна, 2 — альбомна на 180° (решта екранів — книжкові)
     uint8_t lastLandscape;     // яку з альбомних (1 чи 2) вмикає «Повернути» в меню книжки
+    bool    fullscreen;        // книжка без заголовка й нижнього рядка — лише значок батареї (тап унизу посередині)
 };
 
 void settings_init();           // Load from SD or create defaults

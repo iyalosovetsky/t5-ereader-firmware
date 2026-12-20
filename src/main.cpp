@@ -1716,7 +1716,7 @@ void loop() {
     // Годинник у куті: нова хвилина — оновити лише його (застиглий час — ознака, що читалка зависла)
     if (!needsRedraw) {
         clock_rtc_tick();
-        if (appState == STATE_READER) ui_status_tick(ui_reader_header_right(), HEADER_HEIGHT - 18, false, 15, 2);
+        if (appState == STATE_READER && !settings_get().fullscreen) ui_status_tick(ui_reader_header_right(), HEADER_HEIGHT - 18, false, 15, 2);
         else if (appState == STATE_LIBRARY) ui_status_tick(W - MARGIN_X, HEADER_HEIGHT - 18, true, 2);
     }
 

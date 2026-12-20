@@ -51,6 +51,7 @@ void settings_set_default() {
     _settings.opdsActiveServer = 0;
     _settings.readerOrientation = 0;
     _settings.lastLandscape = 1;
+    _settings.fullscreen = false;
 }
 
 void settings_init() {
@@ -96,6 +97,7 @@ void settings_init() {
     if (_settings.readerOrientation > 2) _settings.readerOrientation = 0;
     _settings.lastLandscape = doc["lastLandscape"] | 1;
     if (_settings.lastLandscape < 1 || _settings.lastLandscape > 2) _settings.lastLandscape = 1;
+    _settings.fullscreen = doc["fullscreen"] | false;
     if (!wifiInNvs) _settings.opdsActiveServer = doc["opdsActiveServer"] | 0;   // далі — з пам'яті плати
 
     // Migrate old fontSize (0-2) → fontSizeLevel (0-6) if fontSizeLevel wasn't saved
@@ -140,6 +142,7 @@ void settings_save() {
     doc["posterShowCovers"] = _settings.posterShowCovers;
     doc["readerOrientation"] = _settings.readerOrientation;
     doc["lastLandscape"] = _settings.lastLandscape;
+    doc["fullscreen"] = _settings.fullscreen;
 
     wifiSaveNvs();
 

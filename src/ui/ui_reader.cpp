@@ -87,8 +87,8 @@ void ui_reader_draw(BookReader& reader, ReaderRefreshState& refresh) {
     display_fill_screen(15);
     debug_trace_mark("ui_reader_draw:after_fill_screen");
 
-    // Minimal header — anchored to HEADER_HEIGHT
-    {
+    // Minimal header — anchored to HEADER_HEIGHT (без рамок — немає)
+    if (!s.fullscreen) {
         int headerBaseline = HEADER_HEIGHT - 18;
 
         String title = reader.getTitle();
@@ -123,7 +123,7 @@ void ui_reader_draw(BookReader& reader, ReaderRefreshState& refresh) {
     // into the footer/progress bar.
     const auto& lines = reader.getPageLines();
     debug_trace_mark("ui_reader_draw:got_lines", String(lines.size()));
-    int bodyTop = HEADER_HEIGHT + MARGIN_Y;  // top edge of body area
+    int bodyTop = s.fullscreen ? MARGIN_Y : HEADER_HEIGHT + MARGIN_Y;  // top edge of body area
     int fontAscender = display_font_ascender();
     int bodyFontH = display_font_height();
     int lineHeight = (bodyFontH * LINE_SPACING_PCT[spacingLevel] + 99) / 100;
@@ -131,7 +131,7 @@ void ui_reader_draw(BookReader& reader, ReaderRefreshState& refresh) {
     int lineSpacing = lineHeight - bodyFontH;
     int lineH = bodyFontH + lineSpacing;
     int y = bodyTop + fontAscender;  // first baseline
-    int bodyBottom = H - FOOTER_HEIGHT - 2;  // minimal guard above the footer area
+    int bodyBottom = s.fullscreen ? H - FULLSCREEN_BOTTOM - 2 : H - FOOTER_HEIGHT - 2;  // minimal guard above the footer area
 
     if (lines.empty()) {
         display_draw_text(marginX, y, "[Сторінка недоступна]", 6);
@@ -174,8 +174,20 @@ void ui_reader_draw(BookReader& reader, ReaderRefreshState& refresh) {
     }
     debug_trace_mark("ui_reader_draw:after_body");
 
+    // Без рамок: лише значок батареї в правому нижньому куті (без відсотків і годинника)
+    if (s.fullscreen) {
+        const int bw = 24, bh = 11;
+        int bx = W - marginX - bw - 3, by = H - bh - 3;
+        int pct = battery_percent();
+        display_draw_rect(bx, by, bw, bh, 6);
+        display_draw_filled_rect(bx + bw, by + 3, 3, bh - 6, 6);
+        int fill = (bw - 4) * constrain(pct, 0, 100) / 100;
+        if (fill > 0) display_draw_filled_rect(bx + 2, by + 2, fill, bh - 4, 6);
+    }
+
     // Progress bar
     int barY = H - FOOTER_HEIGHT;
+    if (!s.fullscreen) {
     int totalPages = reader.getTotalPages();
     int curPage = reader.getCurrentPage();
     float progress = (totalPages > 1) ? (float)curPage / (totalPages - 1) : 1.0f;
@@ -207,6 +219,7 @@ void ui_reader_draw(BookReader& reader, ReaderRefreshState& refresh) {
         int gap = (W - marginX - pw) - leftEnd;
         if (gap >= pctW + 24) display_draw_text(leftEnd + (gap - pctW) / 2, footY, pctStr, 6);
     }
+    }   // !fullscreen
     debug_trace_mark("ui_reader_draw:after_footer");
 
     // Reader uses a CrossPoint-style hybrid: fast localized cleanup for the
@@ -246,9 +259,34 @@ void ui_reader_draw(BookReader& reader, ReaderRefreshState& refresh) {
 // Reader touch
 // ═══════════════════════════════════════════════════════════════════
 
+// Геометрія сторінки змінилась (поворот, без рамок): розкласти наново й лишитись на сторінці з тим самим текстом
+static void relayoutKeepingPage(BookReader& reader, ReaderRefreshState& refresh) {
+    settings_save();
+    int ch = reader.getCurrentChapter(), pg = reader.getCurrentPage();
+    String top = reader.pageQuote();
+    reader.recalculateLayout();
+    reader.jumpToChapter(ch);
+    reader.restorePage(pg);
+    if (!reader.pageStartsWith(top)) reader.restoreByQuote(top);
+    refresh.fastRefresh = false;
+    refresh.chapterJump = true;               // інша геометрія — повне оновлення панелі
+    setNeedsRedraw(true);
+}
+
+// Зона «без рамок»: нижня смуга посередині (книжкова — 120 px, альбомна — 100 px)
+static bool inFullscreenZone(int x, int y) {
+    return x >= TOUCH_LEFT && x <= TOUCH_RIGHT && y >= H - max(100, H / 8);
+}
+
 AppState ui_reader_touch(int x, int y, bool isLongPress,
                          BookReader& reader, ReaderRefreshState& refresh) {
-    (void)y;  // not used for zone detection (horizontal only)
+    // Тап унизу посередині — сховати / повернути заголовок і нижній рядок (більше тексту на сторінці)
+    if (!isLongPress && inFullscreenZone(x, y)) {
+        Settings& st = settings_get();
+        st.fullscreen = !st.fullscreen;
+        relayoutKeepingPage(reader, refresh);
+        return STATE_READER;
+    }
 
     // Long-press center zone → add bookmark
     if (isLongPress && x >= TOUCH_LEFT && x <= TOUCH_RIGHT) {
@@ -448,15 +486,7 @@ AppState ui_reader_menu_touch(int x, int y, BookReader& reader,
                 Settings& st = settings_get();
                 if (st.readerOrientation) { st.lastLandscape = st.readerOrientation; st.readerOrientation = 0; }
                 else st.readerOrientation = st.lastLandscape ? st.lastLandscape : 1;
-                settings_save();
-                int ch = reader.getCurrentChapter(), pg = reader.getCurrentPage();
-                String top = reader.pageQuote();
-                reader.recalculateLayout();
-                reader.jumpToChapter(ch);
-                reader.restorePage(pg);
-                if (!reader.pageStartsWith(top)) reader.restoreByQuote(top);
-                refresh.chapterJump = true;               // інша геометрія — повне оновлення панелі
-                setNeedsRedraw(true);
+                relayoutKeepingPage(reader, refresh);
                 return STATE_READER;
             }
         }

@@ -1,5 +1,8 @@
 #pragma once
 
+// Книжка «без рамок»: знизу лишається лише смужка під маленький значок батареї (config.h не в git — тут)
+#define FULLSCREEN_BOTTOM 14
+
 #include <Arduino.h>
 #include <vector>
 #include <map>
