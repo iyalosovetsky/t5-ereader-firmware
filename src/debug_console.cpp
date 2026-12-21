@@ -16,6 +16,7 @@
 #include "ff.h"
 #include "diskio.h"
 #include "library.h"
+#include "settings.h"
 #include "sync.h"
 #include <Wire.h>
 
@@ -245,6 +246,13 @@ static void cmd(const String& c, int appState) {
         Serial.setRxBufferSize(256);
         if (ok) Serial.printf("PUT OK %08x %u\n", (unsigned)crc, (unsigned)got);
         else { SD.remove(path); Serial.printf("PUT ERR at %u\n", (unsigned)got); }
+    } else if (c == "sdoff") {                  // тест: «картка відпала» + налаштування як на старті без картки
+        library_sd_unmount();
+        settings_init();
+        Serial.println("SDOFF OK");
+    } else if (c == "sdremount") {              // тест: збій картки під час читання — відкриті файли стають недійсними
+        library_sd_unmount();
+        Serial.printf("SDREMOUNT %s\n", library_init(1) ? "OK" : "ERR");
     } else if (c == "sdwipe YES") {             // зробити картку «без файлової системи»: нулі в секторі 0 і в завантажувальному
         library_sd_unmount();                   // секторі розділу (та його копії). Самі дані не чіпаються. Лише для тесту форматування.
         SD.end();

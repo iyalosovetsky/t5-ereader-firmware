@@ -155,7 +155,9 @@ private:
     String _syncQuote;          // її цитата
     String _topQuote;           // початок сторінки, на якій зупинились (progress top_q) — номер сторінки після перерозкладки бреше
     bool _layoutRebuilt = false; // розділ щойно розкладено наново (кешу рядків не було)
-    bool _chapterFailed = false; // розділ не розібрався (порожній текст): не кешований, не цитата
+    bool _chapterFailed = false; // розділ не прочитався: не кешований, не цитата
+    bool _chapterEmpty = false;  // розділ прочитався, але тексту в ньому немає — при гортанні пропускається
+    void skipEmptyChapters(int dir);
     bool _userMoved = false;    // гортали після відкриття чи останньої синхронізації
     bool _syncPending = false;  // відкрили книжку з номером Calibre — main.cpp запустить фонову синхронізацію
     String lineCacheBase(int chapter);

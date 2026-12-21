@@ -217,8 +217,28 @@ uint8_t* ZipReader::readEntry(const ZipEntry& entry, size_t* outSize, const char
     return data;
 }
 
+// Перевідкрити файл архіву (після збою читання з картки). Кілька спроб з паузами: картка після збою
+// буває не відповідає кілька сотень мілісекунд.
+bool ZipReader::reopen() {
+    if (!_vfsPath.length()) return false;
+    if (_f) { fclose(_f); _f = nullptr; }
+    static const int waitMs[] = {50, 300, 1000};
+    for (int i = 0; i < 3; i++) {
+        delay(waitMs[i]);
+        _f = fopen(_vfsPath.c_str(), "rb");
+        if (_f) return true;
+        Serial.printf("ZIP: перевідкрити %s не вдалось (спроба %d, errno %d)\n", _vfsPath.c_str(), i + 1, errno);
+    }
+    return false;
+}
+
 uint8_t* ZipReader::readFile(const char* name, size_t* outSize) {
     *outSize = 0;
+    // Файл закрито після невдалого перевідкриття — спробувати знову зараз, а не падати мовчки до кінця книжки
+    if (!_f && !_entries.empty() && !reopen()) {
+        Serial.printf("ZIP: %s — архів не відкривається\n", name);
+        return nullptr;
+    }
     if (!_f) return nullptr;
 
     for (const auto& entry : _entries) {
@@ -230,14 +250,9 @@ uint8_t* ZipReader::readFile(const char* name, size_t* outSize) {
         // з перевідкритим файлом; причину — в журнал, щоб було видно, що сталось.
         Serial.printf("ZIP: %s не прочиталось (%s, errno %d, heap %u, largest %u) — пробую ще раз\n", name, why,
                       errno, (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
-        if (_vfsPath.length()) {
-            fclose(_f);
-            _f = fopen(_vfsPath.c_str(), "rb");
-            if (!_f) { Serial.printf("ZIP: перевідкрити %s не вдалось\n", _vfsPath.c_str()); return nullptr; }
-        }
-        delay(50);
         const char* why1 = why;
-        data = readEntry(entry, outSize, &why);
+        if (reopen()) data = readEntry(entry, outSize, &why);
+        else why = "не перевідкрився";
         if (!data) Serial.printf("ZIP: %s не прочиталось і вдруге (%s)\n", name, why);
         {   // слід у NVS (консоль: resets) — щоб причину було видно й тоді, коли кабель не підключений
             Preferences d;
@@ -320,7 +335,8 @@ bool ZipReader::streamEntry(const ZipEntry& entry, const std::function<bool(cons
 
 bool ZipReader::extractFileTo(const char* name, const char* outPath, size_t* outSize) {
     if (outSize) *outSize = 0;
-    if (!_f || !name || !outPath) return false;
+    if (!name || !outPath) return false;
+    if (!_f && (_entries.empty() || !reopen())) return false;
 
     for (const auto& entry : _entries) {
         if (entry.name != name) continue;
@@ -531,14 +547,15 @@ bool EpubParser::isSplitSpine(int s) const {
 }
 
 String EpubParser::getChapterText(int v) {
+    _readFailed = false;
     if (_virt.empty()) return spineText(v);
-    if (v < 0 || v >= (int)_virt.size()) return "";
+    if (v < 0 || v >= (int)_virt.size()) { _readFailed = true; return ""; }
     const VChapter& c = _virt[v];
     if (c.len == 0) return spineText(c.spine);
     File f = SD.open(textCachePath(c.spine), FILE_READ);
-    if (!f || !f.seek(c.off)) { if (f) f.close(); return ""; }
+    if (!f || !f.seek(c.off)) { if (f) f.close(); _readFailed = true; return ""; }
     char* b = (char*)ps_malloc(c.len + 1);
-    if (!b) { f.close(); return ""; }
+    if (!b) { f.close(); _readFailed = true; return ""; }
     size_t n = f.read((uint8_t*)b, c.len);
     f.close();
     b[n] = 0;
@@ -984,6 +1001,7 @@ String EpubParser::spineText(int index) {
     uint8_t* data = _zip.readFile(_spine[index].href.c_str(), &size);
     if (!data) {
         Serial.printf("EPUB: cannot read chapter %s\n", _spine[index].href.c_str());
+        _readFailed = true;
         return "";
     }
 
@@ -1363,6 +1381,7 @@ String EpubParser::stripHtml(const char* html, size_t len) {
     bool inTag = false;
     bool inScript = false;
     bool inStyle = false;
+    bool inHead = false;       // <head>: <title> там — назва для вкладки, не текст розділу
     bool collectingTag = false;
     bool isImgTag = false;     // only buffer tag content for img/image tags
     String tagName;
@@ -1418,6 +1437,8 @@ String EpubParser::stripHtml(const char* html, size_t len) {
             if (tagName == "/script") inScript = false;
             if (tagName == "style") inStyle = true;
             if (tagName == "/style") inStyle = false;
+            if (tagName == "head") inHead = true;
+            if (tagName == "/head" || tagName == "body") inHead = false;
 
             // Block elements → newline
             if (isBlockTag(tagName)) {
@@ -1447,7 +1468,7 @@ String EpubParser::stripHtml(const char* html, size_t len) {
             continue;
         }
 
-        if (inScript || inStyle) continue;
+        if (inScript || inStyle || inHead) continue;
 
         // Collapse whitespace
         if (c == '\r') continue;

@@ -19,6 +19,8 @@ public:
     bool open(const char* path);
     void close();
     uint8_t* readFile(const char* name, size_t* out_size);
+    bool reopen();                 // перевідкрити той самий файл (після збою картки)
+    bool isOpen() const { return _f != nullptr; }
     bool extractFileTo(const char* name, const char* outPath, size_t* out_size);
     // Кожен запис: розпакувати й звірити CRC32 (після завантаження книжки). progress — 0..100 за байтами.
     bool verifyAll(String& bad, const std::function<void(int)>& progress = nullptr);
@@ -67,6 +69,8 @@ public:
     const String& getAuthor() const { return _author; }
     int getChapterCount() const;          // розділи для читалки: частини великих документів (див. prepareSplit)
     String getChapterText(int index);
+    bool lastReadFailed() const { return _readFailed; }
+    bool archiveOpen() const { return _zip.isOpen(); }   // false — файл книжки не відкривається (картка відпала)   // останній getChapterText: "" через збій, а не порожній розділ
     String getChapterHtml(int index);
     String getChapterTitle(int index);
     int getTocCount() const { return _toc.size(); }
@@ -95,6 +99,7 @@ public:
 private:
     struct VChapter { int32_t spine; uint32_t off; uint32_t len; };   // len 0 — документ цілком
     std::vector<VChapter> _virt;
+    bool _readFailed = false;
     String _bookKey;
     String textCachePath(int spine) const;
     String vmapPath() const;

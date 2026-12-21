@@ -11,6 +11,7 @@
 #include <Preferences.h>
 #include <esp_rom_crc.h>
 #include "sync.h"
+#include "library.h"
 #include <algorithm>
 
 static Preferences _prefs;
@@ -108,6 +109,7 @@ bool BookReader::openBook(const char* filepath) {
     loadProgress();
     debug_trace_mark("reader:openBook:after_loadProgress", String(_currentChapter) + ":" + String(_currentPage));
     loadChapter(_currentChapter);
+    skipEmptyChapters(+1);
     debug_trace_mark("reader:openBook:after_loadChapter", String(_currentChapter));
     if (_topQuote.length() && !pageStartsWith(_topQuote)) {   // розкладка змінилась — сторінка за текстом, а не за номером
         int was = _currentPage;
@@ -192,6 +194,31 @@ void BookReader::closeBook() {
     _currentChapterWordCount = 0;
 }
 
+// Чи є в тексті хоч щось видиме (літера, знак, маркер картинки), а не лише пробіли й переводи рядків
+static bool hasVisibleText(const String& t) {
+    const char* p = t.c_str();
+    for (size_t i = 0, n = t.length(); i < n; i++) {
+        unsigned char c = (unsigned char)p[i];
+        if (c > ' ') {
+            if (c == 0xC2 && i + 1 < n && (unsigned char)p[i + 1] == 0xA0) { i++; continue; }   // нерозривний пробіл
+            return true;
+        }
+    }
+    return false;
+}
+
+// Стоїмо на порожньому розділі — перейти до найближчого непорожнього в напрямку dir (+1 вперед, -1 назад)
+void BookReader::skipEmptyChapters(int dir) {
+    int from = _currentChapter;
+    while (_chapterEmpty) {
+        int n = _currentChapter + dir;
+        if (n < 0 || n >= _parser.getChapterCount()) break;
+        _currentPage = 0;
+        loadChapter(n);
+    }
+    if (_currentChapter != from) Serial.printf("READER: порожні розділи %d…%d пропущено\n", from, _currentChapter - dir);
+}
+
 void BookReader::loadChapter(int chapter) {
     debug_trace_mark("reader:loadChapter:start", String(chapter));
     if (chapter < 0 || chapter >= _parser.getChapterCount()) {
@@ -217,7 +244,9 @@ void BookReader::loadChapter(int chapter) {
     unsigned long tLoad0 = millis();
     _layoutRebuilt = false;
     _chapterFailed = false;
+    _chapterEmpty = false;
     if (loadLineIndex(cacheBase + ".idx")) {
+        _chapterEmpty = _totalLines == 0;
         paginateLines();
         _totalPages = _pages.size();
         if (_totalPages == 0) _totalPages = 1;
@@ -233,13 +262,29 @@ void BookReader::loadChapter(int chapter) {
     progress("Розпаковую розділ", -1);
     epub_set_strip_progress(stripProgress);
     String text = _parser.getChapterText(chapter);
+    if (text.length() == 0 && _parser.lastReadFailed() && !_parser.archiveOpen()) {
+        // Файл книжки не відкривається навіть після повторів — картка перестала відповідати. Перепідключити
+        // (як у бібліотеці, але одразу тут, щоб не треба було виходити з книжки) і прочитати розділ ще раз.
+        progress("Перепідключаю картку", -1);
+        wd_beat("reader:sd-remount");
+        library_sd_unmount();
+        bool m = library_init(3);
+        Serial.printf("Chapter %d: картка не відповідала — перепідключення %s\n", chapter, m ? "вдалось" : "не вдалось");
+        if (m) text = _parser.getChapterText(chapter);
+    }
     epub_set_strip_progress(nullptr);
     unsigned long tLoad1 = millis();
     debug_trace_mark("reader:loadChapter:after_getText", String(text.length()));
     Serial.printf("Chapter %d: text %d chars (heap: %d)\n",
                   chapter, (int)text.length(), (int)ESP.getFreeHeap());
 
-    _chapterFailed = text.length() == 0;
+    if (!hasVisibleText(text) && !_parser.lastReadFailed()) {
+        // Прочитався, а тексту немає (порожня обгортка, лише пробіли) — запам'ятати як порожній, при гортанні пропустити
+        Serial.printf("Chapter %d: порожній — пропускатиму\n", chapter);
+        text = String();
+        _chapterEmpty = true;
+    }
+    _chapterFailed = text.length() == 0 && !_chapterEmpty;
     if (_chapterFailed) {
         // Не кешуємо: інакше збій (зірване читання з картки) лишається назавжди — розділ розберемо наново
         Serial.printf("Chapter %d: empty text — не кешую, наступного разу спробую знову\n", chapter);
@@ -354,7 +399,13 @@ void BookReader::updatePageLines() {
 
     if (_currentPageLines.empty()) {
         debug_trace_mark("reader:updatePageLines:empty_result", String(_currentPage));
-        _currentPageLines.push_back("[У цьому розділі немає тексту]");
+        if (_chapterFailed) {           // і рядки з повідомленням не записались (картка не пише)
+            _currentPageLines.push_back("[Не вдалося прочитати розділ з картки]");
+            _currentPageLines.push_back("");
+            _currentPageLines.push_back("Гортніть назад і вперед — спробую ще раз.");
+        } else {
+            _currentPageLines.push_back("[У цьому розділі немає тексту]");
+        }
     }
 }
 
@@ -379,7 +430,7 @@ String BookReader::readLineFromCache(int lineIndex) {
 // .idx — line offsets, image lines and word count. A hit skips EPUB
 // extraction and wrapping (a 1 MB chapter: ~12 s → well under 1 s).
 
-static const uint32_t LINE_INDEX_MAGIC = 0x3249434C;   // "LCI2": + CRC32 файлу рядків (LCI1 — без нього, перерозкладаються)
+static const uint32_t LINE_INDEX_MAGIC = 0x3349434C;   // "LCI3": текст без <head> (у LCI2 рядком ішов <title>); LCI2 + CRC32 файлу рядків
 
 // CRC32 файлу на картці (кеш рядків розділу: ~30–150 КБ, ~20–100 мс)
 static bool fileCrc(const String& path, uint32_t& crc, uint32_t& size) {
@@ -880,6 +931,7 @@ bool BookReader::nextPage() {
         Serial.printf("nextPage: advancing to chapter %d (heap free: %d, PSRAM free: %d)\n",
                       _currentChapter + 1, (int)ESP.getFreeHeap(), (int)ESP.getFreePsram());
         loadChapter(_currentChapter + 1);
+        skipEmptyChapters(+1);
     } else {
         return false;
     }
@@ -907,6 +959,7 @@ bool BookReader::prevPage() {
         Serial.printf("prevPage: going back to chapter %d (heap free: %d, PSRAM free: %d)\n",
                       _currentChapter - 1, (int)ESP.getFreeHeap(), (int)ESP.getFreePsram());
         loadChapter(_currentChapter - 1);
+        skipEmptyChapters(-1);
         _currentPage = _totalPages - 1;
     } else {
         return false;
@@ -943,6 +996,7 @@ void BookReader::jumpToChapter(int chapter, bool rememberHistory) {
     _currentPage = 0;
     _currentPageLines.clear();
     loadChapter(chapter);
+    skipEmptyChapters(+1);
 }
 
 void BookReader::restorePage(int page) {
@@ -959,7 +1013,8 @@ void BookReader::restoreLocation(int chapter, int page) {
     if (chapter >= _parser.getChapterCount()) chapter = _parser.getChapterCount() - 1;
     _currentPage = 0;
     loadChapter(chapter);
-    restorePage(page);
+    if (_chapterEmpty) skipEmptyChapters(+1);
+    else restorePage(page);
 }
 
 bool BookReader::jumpToBookProgressPercent(int percent, bool rememberHistory) {

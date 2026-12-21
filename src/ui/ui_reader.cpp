@@ -279,6 +279,20 @@ static bool inFullscreenZone(int x, int y) {
     return x >= TOUCH_LEFT && x <= TOUCH_RIGHT && y >= H - max(100, H / 8);
 }
 
+// Повернути: книжкова ↔ альбомна (та з двох, що вмикали востаннє); сторінка — за текстом
+static void toggleOrientation(BookReader& reader, ReaderRefreshState& refresh) {
+    Settings& st = settings_get();
+    if (st.readerOrientation) { st.lastLandscape = st.readerOrientation; st.readerOrientation = 0; }
+    else st.readerOrientation = st.lastLandscape ? st.lastLandscape : 1;
+    Serial.printf("READER: поворот → %d\n", st.readerOrientation);
+    relayoutKeepingPage(reader, refresh);
+}
+
+// Зона «Повернути»: верхня смуга посередині, такої ж висоти
+static bool inRotateZone(int x, int y) {
+    return x >= TOUCH_LEFT && x <= TOUCH_RIGHT && y < max(100, H / 8);
+}
+
 AppState ui_reader_touch(int x, int y, bool isLongPress,
                          BookReader& reader, ReaderRefreshState& refresh) {
     // Тап унизу посередині — сховати / повернути заголовок і нижній рядок (більше тексту на сторінці)
@@ -286,6 +300,12 @@ AppState ui_reader_touch(int x, int y, bool isLongPress,
         Settings& st = settings_get();
         st.fullscreen = !st.fullscreen;
         relayoutKeepingPage(reader, refresh);
+        return STATE_READER;
+    }
+
+    // Тап угорі посередині — повернути книжкова ↔ альбомна
+    if (!isLongPress && inRotateZone(x, y)) {
+        toggleOrientation(reader, refresh);
         return STATE_READER;
     }
 
@@ -484,13 +504,9 @@ AppState ui_reader_menu_touch(int x, int y, BookReader& reader,
             case 5: // Довідка
                 setNeedsRedraw(true);
                 return STATE_HELP;
-            case 6: { // Повернути: книжкова ↔ альбомна (та з двох, що вмикали востаннє); сторінка — за текстом
-                Settings& st = settings_get();
-                if (st.readerOrientation) { st.lastLandscape = st.readerOrientation; st.readerOrientation = 0; }
-                else st.readerOrientation = st.lastLandscape ? st.lastLandscape : 1;
-                relayoutKeepingPage(reader, refresh);
+            case 6: // Повернути
+                toggleOrientation(reader, refresh);
                 return STATE_READER;
-            }
         }
     }
 
