@@ -4,6 +4,7 @@
 #include <SD.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
+#include "library.h"
 
 static Settings _settings;
 static const char* SETTINGS_PATH = "/books/.settings.json";
@@ -54,34 +55,97 @@ void settings_set_default() {
     _settings.fullscreen = false;
 }
 
-void settings_init() {
-    settings_set_default();
-    bool wifiInNvs = wifiLoadNvs();       // працює й без картки
+// Копія налаштувань (той самий JSON, що на картці) у пам'яті плати. Картка лишається головною,
+// а копія рятує, коли файл на картці зник чи зіпсувався, після форматування або заміни картки.
+static const char* NVS_NS = "set";
+static String _nvsJson;   // що зараз лежить у NVS — щоб не писати однакове
 
-    File f = SD.open(SETTINGS_PATH, FILE_READ);
-    if (!f) {
-        Serial.println("Settings: no file found, using defaults");
-        settings_save();
-        return;
-    }
+// Файл на картці можна перезаписувати лише тоді, коли налаштування справді прочитані (з картки чи копії)
+// або картка точно без файлу. Інакше в пам'яті заводські значення, і збереження затерло б файл користувача.
+static bool _cardWriteOk = false;
 
-    StaticJsonDocument<512> doc;
+enum ReadResult { READ_OK, READ_MISSING, READ_BAD };
+
+static ReadResult readCardJson(const char* path, JsonDocument& doc) {
+    File f = SD.open(path, FILE_READ);
+    if (!f) return READ_MISSING;
     DeserializationError err = deserializeJson(doc, f);
     f.close();
-
     if (err) {
-        Serial.printf("Settings: parse error (%s), using defaults\n", err.c_str());
-        settings_save();
-        return;
+        Serial.printf("Settings: %s не розбирається (%s)\n", path, err.c_str());
+        return READ_BAD;
+    }
+    return READ_OK;
+}
+
+static bool readNvsJson(JsonDocument& doc) {
+    Preferences p;
+    _nvsJson = "";
+    if (p.begin(NVS_NS, true)) {
+        _nvsJson = p.getString("json", "");
+        p.end();
+    }
+    return _nvsJson.length() && !deserializeJson(doc, _nvsJson);
+}
+
+static void applyDoc(JsonDocument& doc, bool wifiInNvs, bool& wifiOnCard);
+
+void settings_init() {
+    settings_set_default();
+    _cardWriteOk = false;
+    bool wifiInNvs = wifiLoadNvs();       // працює й без картки
+    bool sd = library_sd_mounted();
+
+    StaticJsonDocument<512> doc;
+    const char* from = nullptr;
+    bool restoreCard = false;            // переписати файл на картці тим, що прочитали
+    ReadResult main = sd ? readCardJson(SETTINGS_PATH, doc) : READ_MISSING;
+    if (main == READ_OK) {
+        from = "картки";
+        _cardWriteOk = true;
+    } else if (sd && readCardJson(SETTINGS_TMP, doc) == READ_OK) {
+        from = ".settings.tmp";          // збій між видаленням старого файлу й перейменуванням нового
+        _cardWriteOk = restoreCard = true;
+    } else {
+        doc.clear();
+        if (readNvsJson(doc)) from = "копії в пам'яті плати";
+        else { doc.clear(); settings_set_default(); }
+        if (sd) {
+            if (main == READ_BAD) {      // файл зіпсований: відкласти для розбору й записати чистий
+                SD.remove("/books/.settings.bad");
+                SD.rename(SETTINGS_PATH, "/books/.settings.bad");
+                _cardWriteOk = restoreCard = true;
+            } else if (!SD.exists(SETTINGS_PATH)) {
+                _cardWriteOk = restoreCard = true;   // файлу немає (нова чи відформатована картка)
+            } else {
+                Serial.println("Settings: файл є, але не відкрився — не перезаписую");
+            }
+        }
     }
 
+    if (!from) {
+        Serial.printf("Settings: %s, заводські значення\n", sd ? "файлу й копії немає" : "картки немає, копії немає");
+        if (restoreCard || !wifiInNvs) settings_save();
+        return;
+    }
+    bool wifiOnCard = false;
+    applyDoc(doc, wifiInNvs, wifiOnCard);
+    if (restoreCard || wifiOnCard || !wifiInNvs) settings_save();   // відновити файл; Wi-Fi — у NVS, пароль з картки геть
+    Serial.printf("Settings: з %s (fontLevel=%d, serif=%d, sleep=%dmin, refresh=%d, view=%d, sort=%d, wifi=%s)%s\n",
+                  from, _settings.fontSizeLevel, _settings.serifFont,
+                  _settings.sleepTimeoutMin, _settings.refreshEveryPages,
+                  _settings.libraryViewMode, _settings.librarySortOrder,
+                  _settings.wifiSSID.c_str(), sd ? "" : " — картки немає, перечитаю після монтування");
+}
+
+static void applyDoc(JsonDocument& doc, bool wifiInNvs, bool& wifiOnCard) {
     _settings.fontSize        = doc["fontSize"]        | 2;
     _settings.fontSizeLevel   = doc["fontSizeLevel"]   | -1;
     _settings.lineSpacingLevel = doc["lineSpacingLevel"] | 2;
     _settings.serifFont       = doc["serifFont"]       | false;
     _settings.sleepTimeoutMin = doc["sleepTimeoutMin"]  | 5;
     _settings.refreshEveryPages = doc["refreshEveryPages"] | 4;
-    bool wifiOnCard = doc.containsKey("wifiSSID") || doc.containsKey("wifiPass") || doc.containsKey("opdsActiveServer");
+    wifiOnCard = doc.containsKey("wifiSSID") || doc.containsKey("wifiPass") || doc.containsKey("opdsActiveServer");
     if (!wifiInNvs && wifiOnCard) {        // перенесення зі старих версій: картка → пам'ять плати
         _settings.wifiSSID    = doc["wifiSSID"]         | WIFI_SSID;
         _settings.wifiPass    = doc["wifiPass"]         | WIFI_PASS;
@@ -116,14 +180,6 @@ void settings_init() {
     if (_settings.refreshEveryPages < 1) _settings.refreshEveryPages = 4;
     if (_settings.libraryViewMode < 0 || _settings.libraryViewMode > 1) _settings.libraryViewMode = 0;
     if (_settings.librarySortOrder > 3) _settings.librarySortOrder = 0;
-
-    if (wifiOnCard || !wifiInNvs) settings_save();   // записати в NVS і прибрати пароль з картки
-
-    Serial.printf("Settings: loaded (fontLevel=%d, serif=%d, sleep=%dmin, refresh=%d, wifi=%s)\n",
-                  _settings.fontSizeLevel, _settings.serifFont,
-                  _settings.sleepTimeoutMin,
-                  _settings.refreshEveryPages,
-                  _settings.wifiSSID.c_str());
 }
 
 void settings_save() {
@@ -148,7 +204,18 @@ void settings_save() {
 
     String json;
     serializeJson(doc, json);
-    if (storage_write_text_atomic(SETTINGS_PATH, SETTINGS_TMP, json)) {
+    if (json != _nvsJson) {
+        Preferences p;
+        if (p.begin(NVS_NS, false)) {
+            if (p.putString("json", json)) _nvsJson = json;
+            p.end();
+        }
+    }
+    if (!library_sd_mounted()) {
+        Serial.println("Settings: картки немає — збережено лише в пам'яті плати");
+    } else if (!_cardWriteOk) {
+        Serial.println("Settings: файл на картці не прочитано — не перезаписую");
+    } else if (storage_write_text_atomic(SETTINGS_PATH, SETTINGS_TMP, json)) {
         Serial.println("Settings: saved atomically");
     } else {
         Serial.println("Settings: atomic save failed");

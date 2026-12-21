@@ -1688,6 +1688,8 @@ void loop() {
             static SdStatus shown = SD_STATUS_NO_CARD;
             if (library_init(1)) {
                 Serial.println("SD card: змонтована повторно, сканую бібліотеку");
+                settings_init();             // на старті без картки були заводські/копія — справжні тепер на картці
+                display_set_font(settings_get().fontSizeLevel, settings_get().serifFont);
                 books = library_scan();
                 updateFilteredIndices();
                 libraryScroll = 0;
