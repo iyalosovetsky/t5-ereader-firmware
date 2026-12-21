@@ -1,4 +1,5 @@
 #include "ui_update.h"
+#include "ui_focus.h"
 #include "config.h"
 #include "../settings.h"
 #include "../display.h"
@@ -37,6 +38,7 @@ void ui_ota_draw(OtaState& otaState) {
             int mw = display_text_width(msg);
             display_draw_text((W - mw) / 2, cy, msg, 0);
             drawBottomBar("[ Скасувати ]");
+            focus_add(0, H - FOOTER_HEIGHT, W, FOOTER_HEIGHT, 0x200);
             display_update_fast();
             break;
         }
@@ -52,12 +54,15 @@ void ui_ota_draw(OtaState& otaState) {
                 int tw = display_text_width(tap);
                 display_draw_text((W - tw) / 2, cy + FONT_H + 16, tap, 3);
                 drawBottomBar("[ Назад ]");
+                focus_add(0, H - FOOTER_HEIGHT, W, FOOTER_HEIGHT, 0x200);
+                focus_add(MARGIN_X, cy - FONT_H, W - MARGIN_X * 2, FONT_H * 2 + 30);   // кнопка: встановити
             } else {
                 char msg[64];
                 snprintf(msg, sizeof(msg), "Остання версія (v%s)", FIRMWARE_VERSION);
                 int mw = display_text_width(msg);
                 display_draw_text((W - mw) / 2, cy, msg, 0);
                 drawBottomBar("[ Назад ]");
+                focus_add(0, H - FOOTER_HEIGHT, W, FOOTER_HEIGHT, 0x200);
             }
             display_update_fast();
             break;
@@ -114,6 +119,7 @@ void ui_ota_draw(OtaState& otaState) {
             }
 
             drawBottomBar("[ Назад ]");
+                focus_add(0, H - FOOTER_HEIGHT, W, FOOTER_HEIGHT, 0x200);
             display_update_fast();
             break;
         }
@@ -324,6 +330,7 @@ void ui_wifi_draw() {
     const char* hint = "Торкніться, щоб повернутись";
     int hw = display_text_width(hint);
     display_draw_text((W - hw) / 2, H - 100, hint, 10);
+    focus_add(MARGIN_X, H - 100 - FONT_H + 10, W - MARGIN_X * 2, FONT_H);   // кнопка: вийти (як будь-який дотик)
 
     display_update_fast();
 }

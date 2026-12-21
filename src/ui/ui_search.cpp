@@ -1,4 +1,5 @@
 #include "ui_search.h"
+#include "ui_focus.h"
 #include "../display.h"
 #include "../collate.h"
 #include "config.h"
@@ -308,6 +309,7 @@ static void drawTiles() {
                 display_draw_text(x + (w - display_text_width(b.c_str())) / 2, y + h - 14, b.c_str(), 8);
         }
         display_set_font_size(2);
+        focus_add(x, y, w, h);
     }
 }
 
@@ -339,6 +341,7 @@ static void drawList() {
             display_draw_text(W - MARGIN_X - bw + 8, y + 76, badge, 6);
         }
         display_set_font_size(2);
+        focus_add(0, y, W, ROW_H - 8);
         y += ROW_H;
     }
     if (paged) {
@@ -346,6 +349,11 @@ static void drawList() {
         int ny = BOTTOM - NAV_H / 2 + 12;
         if (_leafScroll > 0) display_draw_text(MARGIN_X, ny, "‹ Назад", 4);
         if (_leafScroll + rows < count) display_draw_text(W - MARGIN_X - display_text_width("Далі ›"), ny, "Далі ›", 4);
+        int fy = BOTTOM - NAV_H;
+        if (_leafScroll > 0) focus_add_at(0, fy, MARGIN_X + display_text_width("‹ Назад") + 10, NAV_H, MARGIN_X + 20, fy + NAV_H / 2, 0x100);
+        if (_leafScroll + rows < count)
+            focus_add_at(W - MARGIN_X - display_text_width("Далі ›") - 30, fy, display_text_width("Далі ›") + 30, NAV_H,
+                         W - MARGIN_X - 20, fy + NAV_H / 2, 0x101);
         char pg[20];
         snprintf(pg, sizeof pg, "%d / %d", page, pages);
         display_draw_text((W - display_text_width(pg)) / 2, ny, pg, 6);
@@ -371,6 +379,10 @@ void ui_search_draw() {
         }
     }
     drawCrumb();
+    {   // рівень плиток (пройшли вглиб чи вгору, інший режим) — позначка на першому елементі
+        const Node& n = _path.back();
+        focus_context((uint32_t)_byAuthor ^ ((uint32_t)_path.size() << 1) ^ ((uint32_t)n.lo << 6) ^ ((uint32_t)n.hi << 19));
+    }
     if (_items.empty()) {
         const char* m = "У цьому списку книжок немає";
         display_draw_text((W - display_text_width(m)) / 2, H / 2, m, 6);
@@ -387,6 +399,11 @@ void ui_search_draw() {
         _msg = "";
     }
     drawFooter();
+    for (int i = 0; i < 3; i++) {                     // кнопки внизу (крім неактивних на корені), тоді назва / автор
+        if (i < 2 && _path.size() <= 1) continue;
+        focus_add(i * W / 3, BOTTOM, W / 3, FOOTER_HEIGHT, 0x200 + i);
+    }
+    for (int i = 0; i < 2; i++) focus_add(_optX[i] - 16, 0, _optX[i + 1] - _optX[i] + 16, HEADER_HEIGHT, 0x300 + i);
     display_update_medium();
 }
 

@@ -7,6 +7,7 @@ void display_clear();
 void display_fill_screen(uint8_t gray4);
 void display_draw_text(int x, int y, const char* text, uint8_t fg_color = 0);
 void display_draw_pixel(int x, int y, uint8_t gray4);
+uint8_t display_get_pixel(int x, int y);   // 0..15; поза кадром — 15
 void display_draw_filled_rect(int x, int y, int w, int h, uint8_t gray4);
 void display_draw_hline(int x, int y, int w, uint8_t gray4);
 void display_draw_vline(int x, int y, int h, uint8_t gray4);

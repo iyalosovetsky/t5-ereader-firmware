@@ -1,4 +1,5 @@
 #include "ui_sdformat.h"
+#include "ui_focus.h"
 #include "../display.h"
 #include "../library.h"
 #include "config.h"
@@ -45,6 +46,8 @@ void ui_sdformat_draw() {
 
     button(MARGIN_X, "Скасувати", false);
     button(MARGIN_X + BTN_W + BTN_GAP, "Форматувати", true);
+    focus_add(MARGIN_X, BTN_Y, BTN_W, BTN_H);                       // спершу безпечне «Скасувати»
+    focus_add(MARGIN_X + BTN_W + BTN_GAP, BTN_Y, BTN_W, BTN_H);
 
     if (s_result.length()) {
         display_set_font_size(1);

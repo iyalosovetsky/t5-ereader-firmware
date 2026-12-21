@@ -1,4 +1,5 @@
 #include "opds_store.h"
+#include "ui/ui_focus.h"
 #include "config.h"
 #include "display.h"
 #include "settings.h"
@@ -186,6 +187,7 @@ static void fetchCurrentCatalog() {
 // ─── Drawing ────────────────────────────────────────────────────────
 
 static void drawStore() {
+    focus_restart();                    // каталог малює себе й поза головним циклом (після завантаження списку)
     wd_beat("store:begin");
     display_set_font_size(2);
     display_fill_screen(15);
@@ -214,10 +216,13 @@ static void drawStore() {
     int tabY = STORE_HEADER_H;
     display_draw_filled_rect(0, tabY, W, SERVER_TAB_H, 14);
     int tabX = MARGIN;
+    struct R { int x, y, w, h; };
+    std::vector<R> later;                           // кнопки (ui_focus): вкладки й жанри — після записів і низу
     for (int i = 0; i < (int)_servers.size(); i++) {
         String label = _servers[i].name;
         while (label.length() > 3 && display_text_width(label.c_str()) > 190) label = text_shorten(label);
         int tw = display_text_width(label.c_str());
+        later.push_back({tabX - 4, tabY + 4, tw + 8, SERVER_TAB_H - 8});
 
         if (i == _state.serverIndex) {
             display_draw_filled_rect(tabX - 4, tabY + 4, tw + 8, SERVER_TAB_H - 8, 15);
@@ -252,6 +257,7 @@ static void drawStore() {
             display_draw_filled_rect(catX, catY + 6, tw + 12, CATEGORY_ROW_H - 12, 15);
             display_draw_rect(catX, catY + 6, tw + 12, CATEGORY_ROW_H - 12, 8);
             display_draw_text(catX + 6, catY + CATEGORY_ROW_H - 12, label, 0);
+            later.push_back({catX, catY + 6, tw + 12, CATEGORY_ROW_H - 12});
             catX += tw + 20;
         }
         display_set_font_size(2);
@@ -352,6 +358,7 @@ static void drawStore() {
         }
 
         display_draw_hline(MARGIN, y + ENTRY_CARD_H - 4, W - MARGIN * 2, 13);
+        focus_add(0, y, W, ENTRY_CARD_H - 6);
         y += ENTRY_CARD_H;
     }
 
@@ -382,6 +389,24 @@ static void drawStore() {
             int nw = display_text_width(next);
             display_draw_text(W - MARGIN - nw, footerY + STORE_FOOTER_H - 12, next, 3);
         }
+    }
+
+    {   // кнопки: низ («< Назад» за рівнем, «Далі >»), заголовок («< Назад» — вихід, «Жанри»), вкладки, жанри
+        focus_context((uint32_t)_state.navStack.size() * 64 + _state.serverIndex * 2 + (_showCategories ? 1 : 0));
+        if (!_state.entries.empty() && !_state.navStack.empty())
+            focus_add(0, footerY, W / 3, STORE_FOOTER_H, 0x100);
+        if (!_state.entries.empty() &&
+            (_state.scrollOffset + entriesPerPage < (int)_state.entries.size() || _client.getNextPageUrl().length() > 0))
+            focus_add(W * 2 / 3 + 1, footerY, W / 3 - 1, STORE_FOOTER_H, 0x101);
+        int bw = display_text_width("< Назад");
+        focus_add_at(W - MARGIN - bw - 10, 0, bw + 10 + MARGIN, STORE_HEADER_H, W - MARGIN - bw / 2, STORE_HEADER_H / 2, 0x200);
+        if (isGutenbergServer()) {
+            const char* browseBtn = _showCategories ? "[Жанри]" : "Жанри";
+            int brw = display_text_width(browseBtn);
+            int bx = W - MARGIN - bw - 20 - brw;
+            focus_add(bx - 10, 0, brw + 20, STORE_HEADER_H, 0x201);
+        }
+        for (size_t i = 0; i < later.size(); i++) focus_add(later[i].x, later[i].y, later[i].w, later[i].h, 0x300 + i);
     }
 
     if (_state.statusMsg.length() > 0 && !_state.entries.empty()) {

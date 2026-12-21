@@ -6,6 +6,7 @@
 #include "display.h"
 #include "touch.h"
 #include "battery.h"
+#include "ui/ui_focus.h"
 #include "library.h"
 #include "reader.h"
 #include "sync.h"
@@ -1271,18 +1272,8 @@ static void buttonPageForward() {
             needsRedraw = true;
         }
     } else if (appState == STATE_LIBRARY && !filteredIndices.empty()) {
-        const Settings& s = settings_get();
         int numVis = (int)filteredIndices.size();
-        int listStartY = HEADER_HEIGHT + FILTER_TAB_H + MARGIN_Y;
-        if (library_find_current_book(books) >= 0 && libraryFilter == FILTER_ALL) listStartY += FONT_H + 20;
-        int itemsPerPage;
-        if (s.libraryViewMode == 1) {
-            int posterH = 310;
-            int rowsVisible = max(1, (H - listStartY - FOOTER_HEIGHT - MARGIN_Y) / (posterH + 14));
-            itemsPerPage = rowsVisible * 2;
-        } else {
-            itemsPerPage = (H - listStartY - FOOTER_HEIGHT - MARGIN_Y) / BOOK_ITEM_H;
-        }
+        int itemsPerPage = ui_library_per_page(books, (int)libraryFilter);   // як малює бібліотека
         if (libraryScroll + itemsPerPage < numVis) {
             libraryScroll += itemsPerPage;
             needsRedraw = true;
@@ -1311,17 +1302,7 @@ static void buttonPageBackward() {
             needsRedraw = true;
         }
     } else if (appState == STATE_LIBRARY && !filteredIndices.empty()) {
-        const Settings& s = settings_get();
-        int listStartY = HEADER_HEIGHT + FILTER_TAB_H + MARGIN_Y;
-        if (library_find_current_book(books) >= 0 && libraryFilter == FILTER_ALL) listStartY += FONT_H + 20;
-        int itemsPerPage;
-        if (s.libraryViewMode == 1) {
-            int posterH = 310;
-            int rowsVisible = max(1, (H - listStartY - FOOTER_HEIGHT - MARGIN_Y) / (posterH + 14));
-            itemsPerPage = rowsVisible * 2;
-        } else {
-            itemsPerPage = (H - listStartY - FOOTER_HEIGHT - MARGIN_Y) / BOOK_ITEM_H;
-        }
+        int itemsPerPage = ui_library_per_page(books, (int)libraryFilter);   // як малює бібліотека
         if (libraryScroll > 0) {
             libraryScroll -= itemsPerPage;
             if (libraryScroll < 0) libraryScroll = 0;
@@ -1439,6 +1420,62 @@ static void escapeLevel() {
     }
 }
 
+// Дотик у точці (x, y) — і пальцем, і «тапом» кнопки (ui_focus)
+static void dispatchTap(int tx, int ty) {
+    switch (appState) {
+        case STATE_LIBRARY:   handleLibraryTouch(tx, ty);           break;
+        case STATE_READER:    handleReaderTouch(tx, ty, false);     break;
+        case STATE_MENU:      handleMenuTouch(tx, ty);              break;
+        case STATE_GOTO:      handleGotoTouch(tx, ty);              break;
+        case STATE_TOC:       handleTocTouch(tx, ty);               break;
+        case STATE_BOOKMARKS: handleBookmarksTouch(tx, ty);         break;
+        case STATE_SETTINGS:  handleSettingsTouch(tx, ty);          break;
+        case STATE_OTA_CHECK: handleOtaTouch(tx, ty);               break;
+        case STATE_WIFI:      handleWifiTouch(tx, ty);              break;
+        case STATE_HELP:      handleHelpTouch(tx, ty);              break;
+        case STATE_SD_FORMAT: handleSdFormatTouch(tx, ty);          break;
+        case STATE_SEARCH:    handleSearchTouch(tx, ty);            break;
+        case STATE_OPDS_BROWSE:
+        case STATE_OPDS_DOWNLOAD:
+            opds_store_handle_touch(tx, ty);
+            opdsAfterTouch();
+            break;
+        default: break;
+    }
+}
+
+// Кнопки поза книжкою: нижня (BOOT) — позначка на наступний елемент (по колу), верхня (IO21) — «тапнути»
+// вибраний, подвійна верхня — позначка на попередній. У книжці — як і раніше, сторінки.
+static bool focusScreen() {
+    return appState != STATE_READER && appState != STATE_BOOT && appState != STATE_OPDS_DOWNLOAD;
+}
+
+static void buttonDown() {                       // BOOT коротко
+    lastActivity = millis();
+    if (!focusScreen()) { buttonPageForward(); return; }
+    int r = focus_move(1);
+    if (r == 2) needsRedraw = true;
+    else if (r == 0) buttonPageForward();        // екран без елементів — як раніше
+}
+
+static void buttonUpSingle() {                   // IO21 одне натискання
+    lastActivity = millis();
+    if (!focusScreen()) { buttonPageBackward(); return; }
+    int x, y;
+    if (!focus_target(x, y)) { buttonPageBackward(); return; }
+    if (!focus_visible()) { needsRedraw = true; return; }   // позначки на екрані немає — спершу показати
+    Serial.printf("FOCUS: тап кнопкою %d,%d (state=%d)\n", x, y, (int)appState);
+    dispatchTap(x, y);
+}
+
+static void buttonUpDouble() {                   // IO21 двічі
+    lastActivity = millis();
+    if (!focusScreen()) { buttonPageForward(); return; }
+    int r = focus_move(-1);
+    if (r == 2) needsRedraw = true;
+    else if (r == 0) buttonPageForward();
+}
+
 void loop() {
     wd_beat("console");
     debug_console_poll((int)appState);
@@ -1520,14 +1557,14 @@ void loop() {
         } else if (!bootPressed && bootWas) {
             unsigned long held = millis() - bootDown;
             if (!bootLongDone && held >= BUTTON_DEBOUNCE_MS && held < BUTTON_POWER_MS && millis() >= wakeCooldownEnd) {
-                Serial.println("BOOT button — next page");
-                buttonPageForward();
+                Serial.println("BOOT button — next page / next element");
+                buttonDown();
             }
         }
         bootWas = bootPressed;
         if (int vb = debug_console_take_boot()) {
             if (vb < 0) escapeLevel();           // консоль: boot -1 — довге натискання
-            else while (vb--) buttonPageForward();
+            else while (vb--) buttonDown();
         }
     }
 
@@ -1535,11 +1572,11 @@ void loop() {
     if (btnPressCount > 0 && !btnPressed &&
         (millis() - lastBtnReleaseTime >= DOUBLE_PRESS_WINDOW_MS)) {
         if (btnPressCount >= 2) {
-            Serial.println("Top button double-press — next page");
-            buttonPageForward();
+            Serial.println("Top button double-press — next page / previous element");
+            buttonUpDouble();
         } else {
-            Serial.println("Top button single-press — previous page");
-            buttonPageBackward();
+            Serial.println("Top button single-press — previous page / activate element");
+            buttonUpSingle();
         }
         btnPressCount = 0;
     }
@@ -1603,18 +1640,8 @@ void loop() {
                     }
                 } else if (appState == STATE_LIBRARY && !filteredIndices.empty()) {
                     // Library swipe: compute items per page for current view mode
-                    const Settings& s = settings_get();
                     int numVis = (int)filteredIndices.size();
-                    int itemsPerPage;
-                    int listStartY = HEADER_HEIGHT + FILTER_TAB_H + MARGIN_Y;
-                    if (library_find_current_book(books) >= 0 && libraryFilter == FILTER_ALL) listStartY += FONT_H + 20;
-                    if (s.libraryViewMode == 1) {
-                        int posterH = 310;
-                        int rowsVisible = max(1, (H - listStartY - FOOTER_HEIGHT - MARGIN_Y) / (posterH + 14));
-                        itemsPerPage = rowsVisible * 2;
-                    } else {
-                        itemsPerPage = (H - listStartY - FOOTER_HEIGHT - MARGIN_Y) / BOOK_ITEM_H;
-                    }
+                    int itemsPerPage = ui_library_per_page(books, (int)libraryFilter);   // як малює бібліотека
                     if (dx < 0) {
                         if (libraryScroll + itemsPerPage < numVis) {
                             libraryScroll += itemsPerPage;
@@ -1634,27 +1661,8 @@ void loop() {
 
             // Fall back to tap handling if not a swipe
             if (!swipeHandled) {
-                switch (appState) {
-                    case STATE_LIBRARY:   handleLibraryTouch(tx, ty);           break;
-                    case STATE_READER:    handleReaderTouch(tx, ty, isLongPress); break;
-                    case STATE_MENU:      handleMenuTouch(tx, ty);              break;
-                    case STATE_GOTO:      handleGotoTouch(tx, ty);              break;
-                    case STATE_TOC:       handleTocTouch(tx, ty);               break;
-                    case STATE_BOOKMARKS: handleBookmarksTouch(tx, ty);         break;
-                    case STATE_SETTINGS:  handleSettingsTouch(tx, ty);          break;
-                    case STATE_OTA_CHECK: handleOtaTouch(tx, ty);              break;
-                    case STATE_WIFI:      handleWifiTouch(tx, ty);              break;
-                    case STATE_HELP:      handleHelpTouch(tx, ty);              break;
-                    case STATE_SD_FORMAT: handleSdFormatTouch(tx, ty);          break;
-                    case STATE_SEARCH:    handleSearchTouch(tx, ty);            break;
-                    case STATE_OPDS_BROWSE:
-                    case STATE_OPDS_DOWNLOAD: {
-                        opds_store_handle_touch(tx, ty);
-                        opdsAfterTouch();
-                        break;
-                    }
-                    default: break;
-                }
+                if (appState == STATE_READER) handleReaderTouch(tx, ty, isLongPress);
+                else dispatchTap(tx, ty);
             }
         }
     }
@@ -1696,6 +1704,7 @@ void loop() {
     // Redraw if needed
     if (needsRedraw) {
         applyOrientation();
+        focus_prepare((int)appState);            // екран назве свої елементи для кнопок (ui_focus)
         switch (appState) {
             case STATE_LIBRARY:   drawLibraryScreen();   break;
             case STATE_READER:    drawReaderScreen();    break;

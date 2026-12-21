@@ -1,4 +1,5 @@
 #include "ui_reader.h"
+#include "ui_focus.h"
 #include "ui_status.h"
 #include "../display.h"
 #include "../settings.h"
@@ -415,6 +416,7 @@ void ui_reader_menu_draw(BookReader& reader) {
         int tx = W > H ? x + (cw - display_text_width(items[i])) / 2 : x + 30;   // альбомна — посередині комірки
         display_draw_text(tx, y, items[i], 0);
         display_draw_hline(x, y + 18, cw - (W > H ? 16 : 0), 12);
+        focus_add(x - (W > H ? 0 : MARGIN_X), y - FONT_H, cw + (W > H ? 0 : MARGIN_X), MENU_ITEM_H);
     }
 
     // Hint at bottom
@@ -538,6 +540,18 @@ void ui_reader_goto_draw(BookReader& reader) {
     }
 
     drawBottomBar("[ До читання ]");
+    for (int i = 0; i < 4; i++) {                         // кнопки: -10 -1 +1 +10, «Перейти», режим, «До читання»
+        int cx = W * (2 * i + 1) / 8;
+        focus_add_at(cx - W / 8 + 4, yBtn - FONT_H + 6, W / 4 - 8, FONT_H + 8, cx, land ? 255 : 315, 0x10 + i);
+    }
+    if (land) {
+        focus_add_at(W / 2, yMode - FONT_H + 6, W / 2, FONT_H + 8, W * 3 / 4, 365, 0x20);
+        focus_add_at(0, yMode - FONT_H + 6, W / 2, FONT_H + 8, W / 4, 365, 0x21);
+    } else {
+        focus_add_at(MARGIN_X, 520 - FONT_H + 6, W - MARGIN_X * 2, FONT_H + 8, W / 2, 520, 0x20);
+        focus_add_at(MARGIN_X, yMode - FONT_H + 6, W - MARGIN_X * 2, FONT_H + 8, W / 2, 415, 0x21);
+    }
+    focus_add(0, H - FOOTER_HEIGHT, W, FOOTER_HEIGHT, 0x30);
     display_update();
     setNeedsRedraw(false);
 }
@@ -611,6 +625,15 @@ void ui_reader_toc_open(BookReader& reader, int& tocScroll) {
     tocScroll = (cur > 0 && maxVisible > 0) ? (cur / maxVisible) * maxVisible : 0;
 }
 
+// Кнопки (ui_focus): «< Назад» / «Далі >» списку, тоді нижня «[ До читання ]»
+static void listNavFocus(bool prev, bool next) {
+    int ny = LIST_NAV_Y;
+    if (prev) focus_add_at(0, ny - FONT_H + 8, MARGIN_X + display_text_width("< Назад") + 10, FONT_H, MARGIN_X + 20, ny, 0x100);
+    if (next) focus_add_at(W - MARGIN_X - display_text_width("Далі >") - 30, ny - FONT_H + 8, display_text_width("Далі >") + 30,
+                           FONT_H, W - MARGIN_X - 20, ny, 0x101);
+    focus_add(0, H - FOOTER_HEIGHT, W, FOOTER_HEIGHT, 0x200);
+}
+
 void ui_reader_toc_draw(BookReader& reader, int& tocScroll) {
     display_fill_screen(15);
     drawHeader("Зміст", true);
@@ -663,6 +686,7 @@ void ui_reader_toc_draw(BookReader& reader, int& tocScroll) {
         display_draw_text(MARGIN_X + 30, y + FONT_H - 8, label, (i == currentEntry) ? 0 : 3);
 
         display_draw_hline(MARGIN_X, y + MENU_ITEM_H - 4, W - MARGIN_X * 2, 13);
+        focus_add(0, y - 8, MARGIN_X + 30, MENU_ITEM_H);   // вузько: позначка ліворуч від «>» поточного розділу
         y += MENU_ITEM_H;
     }
 
@@ -686,6 +710,7 @@ void ui_reader_toc_draw(BookReader& reader, int& tocScroll) {
     }
 
     drawBottomBar("[ До читання ]");
+    listNavFocus(totalEntries > maxVisible && tocScroll > 0, totalEntries > maxVisible && tocScroll + maxVisible < totalEntries);
     display_update();  // full refresh — clears ghost bleed
     setNeedsRedraw(false);
 }
@@ -778,6 +803,8 @@ void ui_reader_bookmarks_draw(BookReader& reader, int& bmScroll) {
 
             // Show "x" on right to hint at delete (tap right side)
             display_draw_text(W - MARGIN_X - 20, y + FONT_H - 8, "x", 8);
+            focus_add_at(0, y - 8, W - 90, MENU_ITEM_H, W / 2, y - 8 + MENU_ITEM_H / 2);
+            focus_add_at(W - MARGIN_X - 46, y - 8, 46, MENU_ITEM_H, W - 40, y - 8 + MENU_ITEM_H / 2);
 
             display_draw_hline(MARGIN_X, y + MENU_ITEM_H - 4, W - MARGIN_X * 2, 13);
             y += MENU_ITEM_H;
@@ -803,6 +830,10 @@ void ui_reader_bookmarks_draw(BookReader& reader, int& bmScroll) {
     }
 
     drawBottomBar("[ До читання ]");
+    {
+        int n = (int)bmarks.size(), mv = n ? listRows(n) : 0;
+        listNavFocus(n > mv && bmScroll > 0, n > mv && bmScroll + mv < n);
+    }
     display_update();  // full refresh — clears ghost bleed
     setNeedsRedraw(false);
 }

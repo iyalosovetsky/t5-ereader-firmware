@@ -1,4 +1,5 @@
 #include "ui_library.h"
+#include "ui_focus.h"
 #include "ui_status.h"
 #include "../display.h"
 #include "../settings.h"
@@ -233,6 +234,21 @@ static void drawBottomBar3() {
     }
 }
 
+// Верх списку книжок (під смугою «Продовжити», якщо вона є) — однаково для малювання, дотиків і гортання
+int ui_library_list_top(const std::vector<BookInfo>& books, int filter) {
+    int y = HEADER_HEIGHT + FILTER_TAB_H + MARGIN_Y;
+    if (library_find_current_book(books) >= 0 && (filter == FILTER_ALL || filter == FILTER_LOCAL))
+        y += FONT_H + 16 + MARGIN_Y + 16;
+    return y;
+}
+
+// Скільки книжок на сторінці (список чи обкладинки по дві)
+int ui_library_per_page(const std::vector<BookInfo>& books, int filter) {
+    int top = ui_library_list_top(books, filter);
+    if (settings_get().libraryViewMode == 1) return max(1, (H - top - FOOTER_HEIGHT - MARGIN_Y) / (310 + 14)) * 2;
+    return max(1, (H - top - FOOTER_HEIGHT - MARGIN_Y) / BOOK_ITEM_H);
+}
+
 void ui_library_draw(
     std::vector<BookInfo>& books,
     int& scroll,
@@ -248,6 +264,7 @@ void ui_library_draw(
     const Settings& s = settings_get();
     const auto& visibleIdx = filteredIndices;
     int numVisible = (int)visibleIdx.size();
+    focus_context(filter * 16 + s.libraryViewMode);   // інша вкладка чи вигляд — позначка на першому елементі
 
     if (books.empty() && !library_sd_mounted()) {      // картка не прочиталась — main пробує ще раз кожні 3 с
         SdStatus st = library_sd_status();
@@ -268,6 +285,7 @@ void ui_library_draw(
             display_draw_rect((W - bw) / 2, SD_FMT_BTN_Y, bw, SD_FMT_BTN_H, 0);
             display_draw_rect((W - bw) / 2 + 1, SD_FMT_BTN_Y + 1, bw - 2, SD_FMT_BTN_H - 2, 0);
             display_draw_text((W - display_text_width(b)) / 2, SD_FMT_BTN_Y + SD_FMT_BTN_H / 2 + 12, b, 0);
+            focus_add((W - bw) / 2, SD_FMT_BTN_Y, bw, SD_FMT_BTN_H, 0x500);
         } else {
             const char* l3 = "Пробую ще раз сама…";
             display_draw_text((W - display_text_width(l3)) / 2, cy, l3, 6);
@@ -315,6 +333,7 @@ void ui_library_draw(
             }
             display_draw_text(MARGIN_X + labelW, bannerY, contTitle.c_str(), 0);
             display_draw_hline(0, y + bannerH, W, 10);
+            focus_add(0, y, W, bannerH);
             y += bannerH + MARGIN_Y + 16;  // Extra padding before book grid
         }
 
@@ -333,6 +352,7 @@ void ui_library_draw(
             int px = MARGIN_X + col * (posterW + gap);
             int py = y + row * (posterH + 14);
             drawDefaultPoster(books[bi], px, py, posterW, posterH);
+            focus_add(px, py, posterW, posterH);
         }
 
         int itemsOnPage = min(numVisible - scroll, cardsPerPage);
@@ -351,6 +371,10 @@ void ui_library_draw(
                 int nw = display_text_width(nextLbl);
                 display_draw_text(W - MARGIN_X - nw, pageInfoY, nextLbl, 4);
             }
+            if (hasPrev) focus_add_at(0, pageInfoY - FONT_H + 8, MARGIN_X + display_text_width("< Назад") + 8, FONT_H,
+                                      MARGIN_X + 20, pageInfoY - 10, 0x100);
+            if (hasNext) focus_add_at(W - MARGIN_X - display_text_width("Далі >") - 30, pageInfoY - FONT_H + 8,
+                                      display_text_width("Далі >") + 30, FONT_H, W - MARGIN_X - 20, pageInfoY - 10, 0x101);
 
             int totalPages = (numVisible + cardsPerPage - 1) / cardsPerPage;
             int curPage = scroll / max(1, cardsPerPage) + 1;
@@ -377,6 +401,7 @@ void ui_library_draw(
             }
             display_draw_text(MARGIN_X + labelW, bannerY, contTitle.c_str(), 0);
             display_draw_hline(0, y + bannerH, W, 10);
+            focus_add(0, y, W, bannerH);
             y += bannerH + MARGIN_Y + 16;  // Extra padding before book list
         }
 
@@ -429,6 +454,7 @@ void ui_library_draw(
             if (book.remote) info += info.length() ? " · у Calibre" : "у Calibre";
             while (info.length() > 3 && display_text_width(info.c_str()) > metaMaxW) info = text_shorten(info);
             if (info.length() > 0) display_draw_text(rowX + 10, itemY + metaBaselineY, info.c_str(), 8);
+            focus_add(rowX - MARGIN_X, itemY - 4, rowW + MARGIN_X, BOOK_ITEM_H - 8);
         }
 
         int contentBottom = y + min(numVisible - scroll, maxVis) * BOOK_ITEM_H;
@@ -444,6 +470,10 @@ void ui_library_draw(
                 int nw = display_text_width(nextLbl);
                 display_draw_text(W - MARGIN_X - nw, pageControlY, nextLbl, 4);
             }
+            if (hasPrev) focus_add_at(0, pageControlY - FONT_H + 8, MARGIN_X + display_text_width("< Назад") + 8, FONT_H,
+                                      MARGIN_X + 20, pageControlY + 6, 0x100);
+            if (hasNext) focus_add_at(W - MARGIN_X - display_text_width("Далі >") - 30, pageControlY - FONT_H + 8,
+                                      display_text_width("Далі >") + 30, FONT_H, W - MARGIN_X - 20, pageControlY + 6, 0x101);
 
             int totalPages = (numVisible + maxVis - 1) / maxVis;
             int curPage = scroll / max(1, maxVis) + 1;
@@ -455,6 +485,14 @@ void ui_library_draw(
     }
 
     drawBottomBar3();
+    for (int i = 0; i < NFOOT; i++) {                  // кнопки: нижня смуга, тоді сортування в заголовку й вкладки
+        int x0 = footerEdge(i), x1 = footerEdge(i + 1);
+        focus_add(x0, H - FOOTER_HEIGHT, x1 - x0, FOOTER_HEIGHT, 0x200 + i);
+    }
+    focus_add(0, 0, W, HEADER_HEIGHT, 0x300);
+    tabFont();
+    for (int i = 0; i < NUM_FILTERS; i++) focus_add(tabEdge(i), HEADER_HEIGHT, tabEdge(i + 1) - tabEdge(i), FILTER_TAB_H, 0x400 + i);
+    display_set_font_size(2);
 
     // Pre-cache next page covers in poster view mode
     if (settings_get().libraryViewMode == 1 && !books.empty()) {
@@ -531,7 +569,7 @@ AppState ui_library_touch(
     int listStartY = HEADER_HEIGHT + FILTER_TAB_H + MARGIN_Y;
 
     if (currentIdx >= 0 && (filter == FILTER_ALL || filter == FILTER_LOCAL)) {
-        int bannerBottom = listStartY + FONT_H + 16 + MARGIN_Y;
+        int bannerBottom = ui_library_list_top(books, filter);   // як у малюванні (було на 16 px вище — «Далі >» влучало в книжку)
         if (y > listStartY && y < bannerBottom) {
             Serial.printf("Continue reading: %s\n", books[currentIdx].filepath.c_str());
             return library_open_entry(currentIdx) ? STATE_READER : STATE_LIBRARY;

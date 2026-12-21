@@ -1,4 +1,5 @@
 #include "display.h"
+#include "ui/ui_focus.h"
 #include "debug_console.h"
 #include "config.h"
 #include "epd_driver.h"
@@ -326,6 +327,11 @@ void display_draw_pixel(int x, int y, uint8_t gray4) {
     pset(x, y, gray4);
 }
 
+uint8_t display_get_pixel(int x, int y) {
+    if (!_pfb) return 15;
+    return pget(x, y);
+}
+
 void display_draw_filled_rect(int x, int y, int w, int h, uint8_t gray4) {
     if (!_pfb) return;
     int x0 = max(0, x), y0 = max(0, y);
@@ -459,6 +465,7 @@ static uint8_t* extractLandscapeArea(Rect_t area) {
 void display_update() {
     wd_beat("disp:update");
     if (!_pfb || !_lfb) return;
+    focus_overlay();                       // позначка вибраного елемента (кнопки) — у кадр перед показом
 
     unsigned long t0 = millis();
     rotatePortraitToLandscape();
@@ -499,6 +506,7 @@ void display_update_sleep() {
 void display_update_medium() {
     wd_beat("disp:medium");
     if (!_pfb || !_lfb) return;
+    focus_overlay();                       // позначка вибраного елемента (кнопки) — у кадр перед показом
 
     unsigned long t0 = millis();
     rotatePortraitToLandscape();
@@ -519,6 +527,7 @@ void display_update_medium() {
 void display_update_fast() {
     wd_beat("disp:fast");
     if (!_pfb || !_lfb) return;
+    focus_overlay();                       // позначка вибраного елемента (кнопки) — у кадр перед показом
 
     unsigned long t0 = millis();
     rotatePortraitToLandscape();
@@ -660,6 +669,7 @@ void display_update_area_add(int x, int y, int w, int h) {
 void display_update_partial() {
     wd_beat("disp:partial");
     if (!_pfb || !_lfb) return;
+    focus_overlay();                       // позначка вибраного елемента (кнопки) — у кадр перед показом
 
     rotatePortraitToLandscape();
 

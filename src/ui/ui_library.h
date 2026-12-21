@@ -34,6 +34,10 @@ void ui_library_draw(
 //   STATE_READER if a book was opened, STATE_SETTINGS if settings clicked,
 //   STATE_OPDS_BROWSE if store clicked, or current state if no navigation
 const char* ui_library_filter_name(int filter);   // підпис вкладки («ВСІ», «НА КАРТЦІ»…)
+// Верх списку книжок і книжок на сторінці — спільне для малювання, дотиків і гортання (main.cpp)
+int ui_library_list_top(const std::vector<BookInfo>& books, int filter);
+int ui_library_per_page(const std::vector<BookInfo>& books, int filter);
+
 AppState ui_library_touch(
     int x, int y,
     std::vector<BookInfo>& books,
