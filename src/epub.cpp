@@ -429,6 +429,7 @@ static String xmlText(const char* xml, const char* tag) {
 
 bool EpubParser::open(const char* filepath) {
     close();
+    Serial.printf("EPUB: open start (heap: %d)\n", (int)ESP.getFreeHeap());
     if (!_zip.open(filepath)) return false;
     if (!parseContainer()) { close(); return false; }
     // ключ книжки для кешу тексту: шлях і розмір (як у кешу рядків)

@@ -416,13 +416,12 @@ std::vector<BookInfo> library_scan() {
 }
 
 void library_make_keys(std::vector<BookInfo>& books) {
-    heap_caps_malloc_extmem_enable(16);          // authorSort для сотень книжок — у PSRAM (див. calibre_index.cpp)
+    // authorSort для сотень книжок — у PSRAM: поріг 16 байт стоїть постійно (main.cpp, setup)
     for (auto& b : books) {
         collate_make(b.title, b.titleKey);
         if (b.authorSort.length() == 0) b.authorSort = collate_author_sort(b.author);
         collate_make(b.authorSort.length() ? b.authorSort : b.title, b.authorKey);
     }
-    heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);
 }
 
 int library_percent(const BookInfo& b) {

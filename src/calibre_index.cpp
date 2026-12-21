@@ -29,10 +29,10 @@ static unsigned long _fetchedAt = 0;
 
 // Сотні дрібних String (назва, автор) — у PSRAM: malloc бере зовнішню пам'ять лише від 4096 байт
 // (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL), і 418 книжок з'їдали ~120 КБ внутрішньої (лишалось 3,7 КБ).
-// На час розбору й злиття поріг — 16 байт.
+// Тепер поріг 16 байт стоїть постійно (main.cpp, setup); тут — лише запобіжник, назад на 4096 не повертає
+// (раніше повертав — і скасовував постійний поріг для всього іншого: розбору книжки, кешу рядків).
 struct PsramStrings {
     PsramStrings() { heap_caps_malloc_extmem_enable(16); }
-    ~PsramStrings() { heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL); }
 };
 
 static uint32_t fnv(uint32_t h, const void* p, size_t n) {

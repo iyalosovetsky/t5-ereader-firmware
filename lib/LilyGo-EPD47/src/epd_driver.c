@@ -158,6 +158,54 @@ static const DRAM_ATTR uint32_t lut_1bpp[256] = {
 /***        exported functions                                              ***/
 /******************************************************************************/
 
+// t5-ereader: два робочі завдання кадру (по 8 КБ стеку у внутрішній пам'яті) — постійні, створені один раз
+// у epd_init, поки пам'яті вдосталь. Раніше їх створювали й видаляли на кожен із 15 проходів кожного
+// оновлення: коли внутрішня пам'ять фрагментувалась (Wi-Fi, фонова підготовка розділу), друге завдання
+// не створювалось, проходи пропускались — і на панелі лишався білий екран (epd task_fails).
+static TaskHandle_t s_worker[2] = { NULL, NULL };
+static SemaphoreHandle_t s_go[2] = { NULL, NULL };
+static OutputParams s_wparams[2];
+
+static void worker_out(void *arg)
+{
+    for (;;) {
+        xSemaphoreTake(s_go[0], portMAX_DELAY);
+        provide_out(&s_wparams[0]);
+    }
+}
+
+static void worker_render(void *arg)
+{
+    for (;;) {
+        xSemaphoreTake(s_go[1], portMAX_DELAY);
+        feed_display(&s_wparams[1]);
+    }
+}
+
+static bool ensure_workers(void)
+{
+    for (int i = 0; i < 2; i++)
+        if (!s_go[i] && !(s_go[i] = xSemaphoreCreateBinary())) return false;
+    if (!s_worker[0] && xTaskCreatePinnedToCore(worker_out, "privide_out", 8192, NULL, 10, &s_worker[0], 0) != pdPASS) {
+        s_worker[0] = NULL;
+        return false;
+    }
+    if (!s_worker[1] && xTaskCreatePinnedToCore(worker_render, "render", 8192, NULL, 10, &s_worker[1], 1) != pdPASS) {
+        s_worker[1] = NULL;
+        return false;
+    }
+    return true;
+}
+
+// Прохід не закінчився за 5 с — завдання могли застрягти посеред черги: прибрати, наступного разу створити знову
+static void kill_workers(void)
+{
+    for (int i = 0; i < 2; i++) {
+        if (s_worker[i]) { vTaskDelete(s_worker[i]); s_worker[i] = NULL; }
+        if (s_go[i]) xSemaphoreTake(s_go[i], 0);
+    }
+}
+
 void epd_init()
 {
     skipping = 0;
@@ -166,6 +214,7 @@ void epd_init()
     conversion_lut = (uint8_t *)heap_caps_malloc(1 << 16, MALLOC_CAP_8BIT);
     assert(conversion_lut != NULL);
     output_queue = xQueueCreate(64, EPD_WIDTH / 2);
+    ensure_workers();
 }
 
 
@@ -840,29 +889,26 @@ void IRAM_ATTR epd_draw_image(Rect_t area, uint8_t *data, DrawMode_t mode)
             .done_smphr = feed_sem,
         };
 
-        // t5-ereader: задачі кадру можуть не створитись, коли Wi-Fi з'їв внутрішню пам'ять (стек 8 КБ кожна),
-        // а семафори тоді ніхто не віддасть — xSemaphoreTake(portMAX_DELAY) вішав плату («HANG disp:fast»).
-        // Тепер: не створилась — кадр пропускаємо; кадр не закінчився за 5 с — прибираємо задачі й ідемо далі.
-        TaskHandle_t t1 = NULL, t2 = NULL;
-        xQueueReset(output_queue);
-        BaseType_t r1 = xTaskCreatePinnedToCore((void (*)(void *))provide_out, "privide_out", 8192,
-                                &p1, 10, &t1, 0);
-        BaseType_t r2 = (r1 == pdPASS) ? xTaskCreatePinnedToCore((void (*)(void *))feed_display, "render", 8192, &p2,
-                                10, &t2, 1) : pdFAIL;
-        if (r1 != pdPASS || r2 != pdPASS) {
+        // t5-ereader: робочі завдання постійні (ensure_workers); не вдалось створити — кілька спроб з паузою,
+        // а не мовчазний пропуск проходу. Кадр не закінчився за 5 с — прибрати завдання й іти далі.
+        int tries = 0;
+        while (!ensure_workers() && ++tries < 10) vTaskDelay(50);
+        if (tries >= 10) {
             epd_task_fails++;
-            if (r1 == pdPASS) vTaskDelete(t1);
-            xQueueReset(output_queue);
-            vTaskDelay(20);
             continue;
         }
+        xQueueReset(output_queue);
+        s_wparams[0] = p1;
+        s_wparams[1] = p2;
+        xSemaphoreGive(s_go[0]);
+        xSemaphoreGive(s_go[1]);
 
         bool ok1 = xSemaphoreTake(fetch_sem, pdMS_TO_TICKS(5000)) == pdTRUE;
         bool ok2 = xSemaphoreTake(feed_sem, pdMS_TO_TICKS(5000)) == pdTRUE;
-        if (!ok1 || !ok2) epd_frame_timeouts++;
-
-        vTaskDelete(t1);
-        vTaskDelete(t2);
+        if (!ok1 || !ok2) {
+            epd_frame_timeouts++;
+            kill_workers();
+        }
         xQueueReset(output_queue);
         vTaskDelay(5);
     }
@@ -1081,7 +1127,6 @@ static void IRAM_ATTR provide_out(OutputParams *params)
     }
     vTaskDelay((const TickType_t )5);
     xSemaphoreGive(params->done_smphr);
-    vTaskDelay(portMAX_DELAY);
 }
 
 
@@ -1122,7 +1167,6 @@ static void IRAM_ATTR feed_display(OutputParams *params)
     epd_end_frame();
 
     xSemaphoreGive(params->done_smphr);
-    vTaskDelay(portMAX_DELAY);
 }
 
 /******************************************************************************/

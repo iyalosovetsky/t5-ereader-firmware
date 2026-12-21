@@ -12,6 +12,7 @@
 #include <esp_rom_crc.h>
 #include "sync.h"
 #include "library.h"
+#include <esp_heap_caps.h>
 #include <algorithm>
 
 static Preferences _prefs;
@@ -662,8 +663,29 @@ static bool hyphenate(const String& word, const void* font, int avail, int& cut,
     return false;
 }
 
+static bool wrapToFileImpl(EpubParser& parser, const String& text, const String& txtPath, const LayoutParams& P,
+                           LayoutResult& R);
+
+// Розкладка — тисячі короткоживучих рядків (слова, рядки): у внутрішній пам'яті вона на ~40 % швидша, ніж
+// у PSRAM (530 рядків: 1,16 с проти 2,0 с). Тож на її час дрібні malloc — знову внутрішні (поріг 4096),
+// а потім — назад у PSRAM (поріг 16, main.cpp). Лічильник: розкладка буває водночас і у фоні.
+static portMUX_TYPE _wrapMux = portMUX_INITIALIZER_UNLOCKED;
+static int _wrapDepth = 0;
+
 static bool wrapToFile(EpubParser& parser, const String& text, const String& txtPath, const LayoutParams& P,
                        LayoutResult& R) {
+    portENTER_CRITICAL(&_wrapMux);
+    if (_wrapDepth++ == 0) heap_caps_malloc_extmem_enable(4096);
+    portEXIT_CRITICAL(&_wrapMux);
+    bool ok = wrapToFileImpl(parser, text, txtPath, P, R);
+    portENTER_CRITICAL(&_wrapMux);
+    if (--_wrapDepth == 0) heap_caps_malloc_extmem_enable(16);
+    portEXIT_CRITICAL(&_wrapMux);
+    return ok;
+}
+
+static bool wrapToFileImpl(EpubParser& parser, const String& text, const String& txtPath, const LayoutParams& P,
+                           LayoutResult& R) {
     // Ensure cache directory exists
     if (!SD.exists(LINE_CACHE_DIR)) SD.mkdir(LINE_CACHE_DIR);
 

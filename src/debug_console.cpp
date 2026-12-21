@@ -277,6 +277,27 @@ static void cmd(const String& c, int appState) {
         while (stop) delay(10);
         epd_pwr_soft_start = 1;
         Serial.printf("SDSTRESS %s: %d оновлень, читань %d, помилок %d\n", c.indexOf("hard") < 0 ? "soft" : "hard", n, reads, bad);
+    } else if (c.startsWith("extmem ")) {       // extmem N — поріг malloc у PSRAM (тест швидкості; 16 — звичайний)
+        heap_caps_malloc_extmem_enable(c.substring(7).toInt());
+        Serial.printf("EXTMEM %d\n", (int)c.substring(7).toInt());
+    } else if (c == "memtest") {                // звідки беруться дрібні malloc: внутрішня пам'ять чи PSRAM
+        size_t i0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), p0 = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+        std::vector<String> v;
+        v.reserve(1000);
+        size_t i1 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), p1 = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+        for (int i = 0; i < 1000; i++) v.push_back(String("OEBPS/chapter_long_name_") + i);
+        size_t i2 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), p2 = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+        void* m = malloc(40);
+        Serial.printf("MEMTEST vector: int -%d ps -%d; 1000 String: int -%d ps -%d; malloc(40) %s\n",
+                      (int)(i0 - i1), (int)(p0 - p1), (int)(i1 - i2), (int)(p1 - p2),
+                      esp_ptr_external_ram(m) ? "PSRAM" : "internal");
+        free(m);
+        heap_caps_malloc_extmem_enable(16);
+        void* m2 = malloc(40);
+        void* m3 = heap_caps_malloc(40, MALLOC_CAP_SPIRAM);
+        Serial.printf("MEMTEST після extmem_enable(16): malloc(40) %s, caps SPIRAM %s\n",
+                      esp_ptr_external_ram(m2) ? "PSRAM" : "internal", esp_ptr_external_ram(m3) ? "PSRAM" : "internal");
+        free(m2); free(m3);
     } else if (c == "sdoff") {                  // тест: «картка відпала» + налаштування як на старті без картки
         library_sd_unmount();
         settings_init();

@@ -36,6 +36,7 @@
 #include <qrcode.h>
 #include <esp_sleep.h>
 #include <esp_task_wdt.h>
+#include <esp_heap_caps.h>
 #include <driver/gpio.h>
 
 // ─── App State ──────────────────────────────────────────────────────
@@ -1026,6 +1027,11 @@ static bool canEnterLightSleep() {
 // ═══════════════════════════════════════════════════════════════════
 
 void setup() {
+    // Дрібні malloc (рядки розбору книжки: імена файлів архіву, маніфест, зміст — ~60 КБ на книжку, а фонова
+    // підготовка розділу відкриває її вдруге) — у PSRAM, а не у внутрішню пам'ять: її разом із Wi-Fi лишалось
+    // кілька сотень байт, і кадри екрана не малювались (білий екран). Wi-Fi, lwIP, стеки завдань і DMA-буфери
+    // просять внутрішню пам'ять явно (heap_caps), тож їх це не зачіпає. Було: усе до 4 КБ — внутрішня.
+    heap_caps_malloc_extmem_enable(16);
     Serial.begin(115200);
     // USB-JTAG CDC: after the host has read once, every byte may wait 100 ms when nobody reads —
     // with the port closed and logging on, loop() crawls. Drop output instead; the console raises it for transfers.
