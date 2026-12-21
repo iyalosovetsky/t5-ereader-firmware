@@ -91,7 +91,7 @@ void opds_store_clear_refresh_flag() { _needsLibraryRefresh = false; }
 
 // Чи вже є ця книжка на пристрої: назва (й автор, якщо відомий) з кешу бібліотеки, без регістру й розділових
 // знаків — ім'я файлу давньої копії буває зовсім інше («9789669485502_artemida.epub»)
-static bool bookOnDevice(const String& title, const String& author = "") {
+static bool bookOnDevice(const String& title, const String& author = "", String* pathOut = nullptr) {
     String t = sync_squash(title), a = sync_squash(author);
     if (!t.length()) return false;
     File f = SD.open("/books/.library_cache.json", FILE_READ);
@@ -103,7 +103,11 @@ static bool bookOnDevice(const String& title, const String& author = "") {
             if (sync_squash(o["title"] | "") != t) continue;
             String oa = sync_squash(o["author"] | "");
             if (a.length() && oa.length() && oa != a) continue;
-            if (SD.exists(o["path"] | "")) { found = true; break; }
+            if (SD.exists(o["path"] | "")) {
+                found = true;
+                if (pathOut) *pathOut = o["path"] | "";
+                break;
+            }
         }
     }
     f.close();
@@ -393,11 +397,13 @@ static void drawStore() {
 
     {   // кнопки: низ («< Назад» за рівнем, «Далі >»), заголовок («< Назад» — вихід, «Жанри»), вкладки, жанри
         focus_context((uint32_t)_state.navStack.size() * 64 + _state.serverIndex * 2 + (_showCategories ? 1 : 0));
+        focus_group(1);
         if (!_state.entries.empty() && !_state.navStack.empty())
             focus_add(0, footerY, W / 3, STORE_FOOTER_H, 0x100);
         if (!_state.entries.empty() &&
             (_state.scrollOffset + entriesPerPage < (int)_state.entries.size() || _client.getNextPageUrl().length() > 0))
             focus_add(W * 2 / 3 + 1, footerY, W / 3 - 1, STORE_FOOTER_H, 0x101);
+        focus_group(2);
         int bw = display_text_width("< Назад");
         focus_add_at(W - MARGIN - bw - 10, 0, bw + 10 + MARGIN, STORE_HEADER_H, W - MARGIN - bw / 2, STORE_HEADER_H / 2, 0x200);
         if (isGutenbergServer()) {
@@ -406,6 +412,7 @@ static void drawStore() {
             int bx = W - MARGIN - bw - 20 - brw;
             focus_add(bx - 10, 0, brw + 20, STORE_HEADER_H, 0x201);
         }
+        focus_group(3);
         for (size_t i = 0; i < later.size(); i++) focus_add(later[i].x, later[i].y, later[i].w, later[i].h, 0x300 + i);
     }
 
@@ -600,21 +607,15 @@ void opds_store_handle_touch(int x, int y) {
                 }
                 String targetPath = String(BOOKS_DIR) + "/" + filename;
 
-                // Check if already on device
-                if (SD.exists(targetPath)) {
-                    _state.statusMsg = "Уже є на пристрої";
+                // Уже є на картці (цей файл чи та сама книжка під іншим ім'ям) — просто відкрити її
+                String have;
+                if (SD.exists(targetPath)) have = targetPath;
+                else bookOnDevice(e.title, e.author, &have);
+                if (have.length()) {
+                    Serial.printf("STORE: «%s» уже є — відкриваю %s\n", e.title.c_str(), have.c_str());
+                    _state.openPath = have;
                     return;
                 }
-                // Та сама книжка під іншим ім'ям: перший дотик — попередження, другий (за 15 с) — копія
-                static int confirmIdx = -1;
-                static unsigned long confirmAt = 0;
-                if (bookOnDevice(e.title, e.author) && !(confirmIdx == entryIdx && millis() - confirmAt < 15000)) {
-                    confirmIdx = entryIdx;
-                    confirmAt = millis();
-                    _state.statusMsg = "Уже є. Ще раз — завантажити";
-                    return;
-                }
-                confirmIdx = -1;
 
                 _state.downloading = true;
                 _state.downloadPct = 0;
@@ -640,6 +641,7 @@ void opds_store_handle_touch(int x, int y) {
                 if (ok) {
                     _state.statusMsg = "Завантажено: " + e.title;
                     _needsLibraryRefresh = true;
+                    _state.openPath = targetPath;          // і одразу відкрити
                 } else {
                     _state.statusMsg = "Помилка: " + _client.getLastError();
                 }

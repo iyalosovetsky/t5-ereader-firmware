@@ -560,6 +560,7 @@ void ui_reader_goto_draw(BookReader& reader) {
         int cx = W * (2 * i + 1) / 8;
         focus_add_at(cx - W / 8 + 4, yBtn - FONT_H + 6, W / 4 - 8, FONT_H + 8, cx, land ? 255 : 315, 0x10 + i);
     }
+    focus_group(1);
     if (land) {
         focus_add_at(W / 2, yMode - FONT_H + 6, W / 2, FONT_H + 8, W * 3 / 4, 365, 0x20);
         focus_add_at(0, yMode - FONT_H + 6, W / 2, FONT_H + 8, W / 4, 365, 0x21);
@@ -567,6 +568,7 @@ void ui_reader_goto_draw(BookReader& reader) {
         focus_add_at(MARGIN_X, 520 - FONT_H + 6, W - MARGIN_X * 2, FONT_H + 8, W / 2, 520, 0x20);
         focus_add_at(MARGIN_X, yMode - FONT_H + 6, W - MARGIN_X * 2, FONT_H + 8, W / 2, 415, 0x21);
     }
+    focus_group(2);
     focus_add(0, H - FOOTER_HEIGHT, W, FOOTER_HEIGHT, 0x30);
     display_update();
     setNeedsRedraw(false);
@@ -644,9 +646,11 @@ void ui_reader_toc_open(BookReader& reader, int& tocScroll) {
 // Кнопки (ui_focus): «< Назад» / «Далі >» списку, тоді нижня «[ До читання ]»
 static void listNavFocus(bool prev, bool next) {
     int ny = LIST_NAV_Y;
+    focus_group(1);
     if (prev) focus_add_at(0, ny - FONT_H + 8, MARGIN_X + display_text_width("< Назад") + 10, FONT_H, MARGIN_X + 20, ny, 0x100);
     if (next) focus_add_at(W - MARGIN_X - display_text_width("Далі >") - 30, ny - FONT_H + 8, display_text_width("Далі >") + 30,
                            FONT_H, W - MARGIN_X - 20, ny, 0x101);
+    focus_group(2);
     focus_add(0, H - FOOTER_HEIGHT, W, FOOTER_HEIGHT, 0x200);
 }
 
@@ -819,7 +823,9 @@ void ui_reader_bookmarks_draw(BookReader& reader, int& bmScroll) {
 
             // Show "x" on right to hint at delete (tap right side)
             display_draw_text(W - MARGIN_X - 20, y + FONT_H - 8, "x", 8);
+            focus_group(0);
             focus_add_at(0, y - 8, W - 90, MENU_ITEM_H, W / 2, y - 8 + MENU_ITEM_H / 2);
+            focus_group(1);
             focus_add_at(W - MARGIN_X - 46, y - 8, 46, MENU_ITEM_H, W - 40, y - 8 + MENU_ITEM_H / 2);
 
             display_draw_hline(MARGIN_X, y + MENU_ITEM_H - 4, W - MARGIN_X * 2, 13);

@@ -350,6 +350,7 @@ static void drawList() {
         if (_leafScroll > 0) display_draw_text(MARGIN_X, ny, "‹ Назад", 4);
         if (_leafScroll + rows < count) display_draw_text(W - MARGIN_X - display_text_width("Далі ›"), ny, "Далі ›", 4);
         int fy = BOTTOM - NAV_H;
+        focus_group(1);
         if (_leafScroll > 0) focus_add_at(0, fy, MARGIN_X + display_text_width("‹ Назад") + 10, NAV_H, MARGIN_X + 20, fy + NAV_H / 2, 0x100);
         if (_leafScroll + rows < count)
             focus_add_at(W - MARGIN_X - display_text_width("Далі ›") - 30, fy, display_text_width("Далі ›") + 30, NAV_H,
@@ -399,10 +400,12 @@ void ui_search_draw() {
         _msg = "";
     }
     drawFooter();
+    focus_group(2);
     for (int i = 0; i < 3; i++) {                     // кнопки внизу (крім неактивних на корені), тоді назва / автор
         if (i < 2 && _path.size() <= 1) continue;
         focus_add(i * W / 3, BOTTOM, W / 3, FOOTER_HEIGHT, 0x200 + i);
     }
+    focus_group(3);
     for (int i = 0; i < 2; i++) focus_add(_optX[i] - 16, 0, _optX[i + 1] - _optX[i] + 16, HEADER_HEIGHT, 0x300 + i);
     display_update_medium();
 }

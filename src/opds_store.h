@@ -13,6 +13,7 @@ struct OpdsStoreState {
     String                 statusMsg;
     bool                   downloading;
     int                    downloadPct;
+    String                 openPath;      // відкрити цю книжку (щойно завантажена чи вже є на картці) — main
 };
 
 void opds_store_init();

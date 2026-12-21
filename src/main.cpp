@@ -1360,6 +1360,29 @@ void debug_dump_page() {
 // Каталог: «__BACK__» від дотику до «< Назад» (чи довгого BOOT) — у бібліотеку, оновивши її
 static void opdsAfterTouch() {
     OpdsStoreState& os = opds_store_state();
+    if (os.openPath.length()) {                  // книжка з каталогу: щойно завантажена чи вже була — читати
+        String path = os.openPath;
+        os.openPath = "";
+        if (opds_store_needs_library_refresh()) {
+            books = library_scan();
+            updateFilteredIndices();
+            cover_cache_clear();
+            opds_store_clear_refresh_flag();
+        }
+        int bi = -1;
+        for (int i = 0; i < (int)books.size(); i++)
+            if (!books[i].remote && books[i].filepath == path) { bi = i; break; }
+        bool ok = bi >= 0 ? library_open_entry(bi) : reader.openBook(path.c_str());
+        Serial.printf("STORE: відкрити %s — %s\n", path.c_str(), ok ? "OK" : "не відкрилась");
+        if (ok) {
+            readerRefresh.fastRefresh = true;
+            readerRefresh.pageTurnsSinceFull = settings_get().refreshEveryPages - 1;
+            appState = STATE_READER;
+            needsRedraw = true;
+            return;
+        }
+        os.statusMsg = "Книжка не відкрилась";
+    }
     if (os.statusMsg == "__BACK__") {
         os.statusMsg = "";
         if (opds_store_needs_library_refresh()) {
@@ -1470,8 +1493,13 @@ static void buttonUpSingle() {                   // IO21 одне натиска
 
 static void buttonUpDouble() {                   // IO21 двічі
     lastActivity = millis();
+    if (appState == STATE_READER) {              // у книжці — меню, як дотик посередині сторінки
+        Serial.println("BUTTON: двічі верхня — меню книжки");
+        dispatchTap(W / 2, H / 2);
+        return;
+    }
     if (!focusScreen()) { buttonPageForward(); return; }
-    int r = focus_move(-1);
+    int r = focus_next_group();                  // до наступної групи (вкладки, нижні кнопки, «Далі»…)
     if (r == 2) needsRedraw = true;
     else if (r == 0) buttonPageForward();
 }

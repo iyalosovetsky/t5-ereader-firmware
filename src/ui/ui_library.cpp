@@ -371,6 +371,7 @@ void ui_library_draw(
                 int nw = display_text_width(nextLbl);
                 display_draw_text(W - MARGIN_X - nw, pageInfoY, nextLbl, 4);
             }
+            focus_group(1);
             if (hasPrev) focus_add_at(0, pageInfoY - FONT_H + 8, MARGIN_X + display_text_width("< Назад") + 8, FONT_H,
                                       MARGIN_X + 20, pageInfoY - 10, 0x100);
             if (hasNext) focus_add_at(W - MARGIN_X - display_text_width("Далі >") - 30, pageInfoY - FONT_H + 8,
@@ -470,6 +471,7 @@ void ui_library_draw(
                 int nw = display_text_width(nextLbl);
                 display_draw_text(W - MARGIN_X - nw, pageControlY, nextLbl, 4);
             }
+            focus_group(1);
             if (hasPrev) focus_add_at(0, pageControlY - FONT_H + 8, MARGIN_X + display_text_width("< Назад") + 8, FONT_H,
                                       MARGIN_X + 20, pageControlY + 6, 0x100);
             if (hasNext) focus_add_at(W - MARGIN_X - display_text_width("Далі >") - 30, pageControlY - FONT_H + 8,
@@ -485,12 +487,15 @@ void ui_library_draw(
     }
 
     drawBottomBar3();
+    focus_group(2);
     for (int i = 0; i < NFOOT; i++) {                  // кнопки: нижня смуга, тоді сортування в заголовку й вкладки
         int x0 = footerEdge(i), x1 = footerEdge(i + 1);
         focus_add(x0, H - FOOTER_HEIGHT, x1 - x0, FOOTER_HEIGHT, 0x200 + i);
     }
+    focus_group(3);
     focus_add(0, 0, W, HEADER_HEIGHT, 0x300);
     tabFont();
+    focus_group(4);
     for (int i = 0; i < NUM_FILTERS; i++) focus_add(tabEdge(i), HEADER_HEIGHT, tabEdge(i + 1) - tabEdge(i), FILTER_TAB_H, 0x400 + i);
     display_set_font_size(2);
 
@@ -608,7 +613,8 @@ AppState ui_library_touch(
         int contentBottom = listStartY + (rowsOnPage > 0 ? (rowsOnPage - 1) * (posterH + 14) + posterH : 0);
         int pageControlY = (contentBottom + (H - FOOTER_HEIGHT)) / 2 - FONT_H / 2;
 
-        if (numVisible > cardsPerPage && y >= pageControlY && y <= H - FOOTER_HEIGHT) {
+        // Зона «< Назад» / «Далі >» — від низу обкладинок (pageControlY — базова лінія напису, літери вище за неї)
+        if (numVisible > cardsPerPage && y >= max(contentBottom + 4, pageControlY - FONT_H - 8) && y <= H - FOOTER_HEIGHT) {
             if (x < W / 3 && scroll > 0) {
                 scroll -= cardsPerPage;
                 if (scroll < 0) scroll = 0;
@@ -623,7 +629,8 @@ AppState ui_library_touch(
         int contentBottom = listStartY + min(numVisible - scroll, maxVis) * BOOK_ITEM_H;
         int pageControlY = (contentBottom + (H - FOOTER_HEIGHT)) / 2 - FONT_H / 2;
 
-        if (numVisible > maxVis && y >= pageControlY && y <= H - FOOTER_HEIGHT) {
+        // Зона «< Назад» / «Далі >» — від низу списку (pageControlY — базова лінія напису, літери вище за неї)
+        if (numVisible > maxVis && y >= max(contentBottom, pageControlY - FONT_H - 8) && y <= H - FOOTER_HEIGHT) {
             if (x < W / 3 && scroll > 0) {
                 scroll -= maxVis;
                 if (scroll < 0) scroll = 0;

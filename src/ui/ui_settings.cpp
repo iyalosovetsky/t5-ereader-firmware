@@ -271,10 +271,13 @@ void ui_settings_draw(bool& settingsFromLibrary) {
             focus_add_at(0, ry, W, SETTINGS_ROW_H - 4, W - MARGIN_X - 30, ry + SETTINGS_ROW_H / 2, 0x10 + r);
         }
         int navY = rowY + SETTINGS_ROW_H * rows + SETTINGS_NAV_GAP_Y;
+        focus_group(1);
         if (settingsPage == 0) focus_add_at(W / 2, navY - 5, W / 2, FONT_H + 10, W - MARGIN_X - 40, navY + FONT_H / 2, 0x40);
         else focus_add_at(0, navY - 5, W / 2, FONT_H + 10, MARGIN_X + 40, navY + FONT_H / 2, 0x41);
         int resetY = H - FOOTER_HEIGHT - (FONT_H * 2) - 24;
+        focus_group(2);
         if (resetY > navY + FONT_H + 20) focus_add_at(0, resetY - FONT_H + 10, W / 2, FONT_H, MARGIN_X + 40, resetY + 10, 0x50);
+        focus_group(3);
         focus_add(0, H - FOOTER_HEIGHT, W, FOOTER_HEIGHT, 0x60);
     }
     if (settingsFromLibrary) {
