@@ -246,6 +246,37 @@ static void cmd(const String& c, int appState) {
         Serial.setRxBufferSize(256);
         if (ok) Serial.printf("PUT OK %08x %u\n", (unsigned)crc, (unsigned)got);
         else { SD.remove(path); Serial.printf("PUT ERR at %u\n", (unsigned)got); }
+    } else if (c.startsWith("sdstress ")) {     // sdstress N soft|hard — N повних оновлень екрана, а тим часом
+        extern volatile int epd_pwr_soft_start;  // окреме завдання на ядрі 0 безперервно читає файл з картки й звіряє CRC
+        static volatile bool stop; static volatile int reads, bad;
+        int n = c.substring(9).toInt();
+        epd_pwr_soft_start = c.indexOf("hard") < 0;
+        stop = false; reads = 0; bad = 0;
+        xTaskCreatePinnedToCore([](void*) {
+            uint32_t ref = 0; size_t refLen = 0;
+            static uint8_t b[512];
+            while (!stop) {
+                File f = SD.open("/books/.settings.json", FILE_READ);
+                bool opened = f;
+                uint32_t crc = 0; size_t len = 0;
+                if (f) { while (int k = f.read(b, sizeof b)) { crc = esp_rom_crc32_le(crc, b, k); len += k; } f.close(); }
+                if (reads == 0) { ref = crc; refLen = len; }
+                if (!opened || len != refLen || crc != ref || !len) bad++;
+                reads++;
+                vTaskDelay(2);
+            }
+            stop = false;
+            vTaskDelete(nullptr);
+        }, "sdstress", 4096, nullptr, 1, nullptr, 0);
+        for (int i = 0; i < n; i++) {
+            display_update();
+            wd_beat("sdstress");
+            if (bad >= 20) break;
+        }
+        stop = true;
+        while (stop) delay(10);
+        epd_pwr_soft_start = 1;
+        Serial.printf("SDSTRESS %s: %d оновлень, читань %d, помилок %d\n", c.indexOf("hard") < 0 ? "soft" : "hard", n, reads, bad);
     } else if (c == "sdoff") {                  // тест: «картка відпала» + налаштування як на старті без картки
         library_sd_unmount();
         settings_init();

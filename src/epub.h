@@ -100,6 +100,7 @@ private:
     struct VChapter { int32_t spine; uint32_t off; uint32_t len; };   // len 0 — документ цілком
     std::vector<VChapter> _virt;
     bool _readFailed = false;
+    mutable int _spineHint = 0;   // findSpineIndexForHref: звідки почати (зміст іде за порядком розділів)
     String _bookKey;
     String textCachePath(int spine) const;
     String vmapPath() const;

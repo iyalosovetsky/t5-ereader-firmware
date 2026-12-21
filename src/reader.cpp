@@ -899,7 +899,7 @@ void BookReader::prefetchTick() {
     _bgP.cancel = &_bgCancel;
     _bgCancel = false;
     _bgState = 1;
-    if (xTaskCreatePinnedToCore(prefetchTask, "prefetch", 16384, nullptr, 1, nullptr, 0) != pdPASS) _bgState = 0;
+    if (xTaskCreatePinnedToCore(prefetchTask, "prefetch", 16384, nullptr, tskIDLE_PRIORITY, nullptr, 0) != pdPASS) _bgState = 0;
     else Serial.printf("PREFETCH: готую розділ %d у фоні\n", next);
 }
 

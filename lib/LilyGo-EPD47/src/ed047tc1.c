@@ -109,10 +109,11 @@ static void IRAM_ATTR push_cfg_raw(epd_config_register_t *cfg, bool pwr_en)
  * доходять до напруги порціями, а LDO між імпульсами встигає відновитись.
  */
 static bool pwr_en_state = false;
+volatile int epd_pwr_soft_start = 1;   // консоль sdstress: порівняти з різким вмиканням
 
 static void IRAM_ATTR push_cfg(epd_config_register_t *cfg)
 {
-    if (cfg->ep_scan_direction && !pwr_en_state) {
+    if (cfg->ep_scan_direction && !pwr_en_state && epd_pwr_soft_start) {
         for (int i = 1; i <= 60; i++) {
             push_cfg_raw(cfg, true);
             esp_rom_delay_us(i);

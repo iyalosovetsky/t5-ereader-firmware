@@ -183,7 +183,7 @@ bool sync_pull_async(int bookId) {
     _asyncId = bookId;
     _asyncRes = RemotePos();
     _asyncState = 1;
-    if (xTaskCreatePinnedToCore(pullTask, "syncpull", 12288, nullptr, 1, nullptr, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCore(pullTask, "syncpull", 12288, nullptr, tskIDLE_PRIORITY, nullptr, 0) != pdPASS) {
         _asyncState = 0;
         return false;
     }
@@ -261,7 +261,7 @@ bool sync_index_async() {
     _idxBuf = nullptr;
     _idxLen = 0;
     _asyncState = 1;
-    if (xTaskCreatePinnedToCore(indexTask, "calidx", 12288, nullptr, 1, nullptr, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCore(indexTask, "calidx", 12288, nullptr, tskIDLE_PRIORITY, nullptr, 0) != pdPASS) {
         _asyncState = 0;
         return false;
     }
@@ -353,7 +353,7 @@ bool sync_art_async(int n) {
     _artN = n;
     _artFetched = _artKept = 0;
     _asyncState = 1;
-    if (xTaskCreatePinnedToCore(artTask, "kiraart", 12288, nullptr, 1, nullptr, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCore(artTask, "kiraart", 12288, nullptr, tskIDLE_PRIORITY, nullptr, 0) != pdPASS) {
         _asyncState = 0;
         return false;
     }

@@ -842,10 +842,23 @@ static String stripTagsAndTrim(const String& html) {
     return decodeEntities(out);
 }
 
+// Без нових рядків на кожне порівняння і з місця останнього збігу: зміст (NCX/nav) іде в порядку розділів,
+// тож пошук майже завжди влучає з першої спроби. Раніше — 291 пункт × 291 розділ з виділенням пам'яті
+// на кожне порівняння: понад 5 с чистого CPU; у фоні (ядро 0) це скидало плату сторожем (TASK_WDT).
 int EpubParser::findSpineIndexForHref(const String& href) const {
     String target = stripFragment(resolveRelativePath(_basePath, href));
-    for (int i = 0; i < (int)_spine.size(); i++) {
-        if (stripFragment(_spine[i].href) == target) return i;
+    const char* t = target.c_str();
+    size_t tl = target.length();
+    int n = (int)_spine.size();
+    for (int k = 0; k < n; k++) {
+        int i = (_spineHint + k) % n;
+        const String& h = _spine[i].href;
+        int hl = h.indexOf('#');
+        if (hl < 0) hl = h.length();
+        if ((size_t)hl == tl && memcmp(h.c_str(), t, tl) == 0) {
+            _spineHint = i;
+            return i;
+        }
     }
     return -1;
 }
