@@ -111,25 +111,36 @@ void clock_set_from_http_date(const String& date) {
 
 static const int BAT_W = 30, BAT_H = 15;
 
-int ui_status_width(int size) {
+// Підпис біля значка: відсотки, або (days) на скільки днів вистачить — коли розряджається й темп уже відомий
+static void batteryLabel(char* out, size_t n, int pct, bool days) {
+    int d10 = days && battery_mode() == BAT_DISCHARGING ? battery_days_left_x10() : -1;
+    if (pct < 0) snprintf(out, n, "заряд.");          // заряджається, а з якого заряду — невідомо
+    else if (d10 < 0) snprintf(out, n, "%d%%", pct);
+    else if (d10 < 20) snprintf(out, n, "%d,%d дн.", d10 / 10, d10 % 10);
+    else snprintf(out, n, "%d дн.", (d10 + 5) / 10);
+}
+
+int ui_status_width(int size, bool days) {
     display_push_font();
     display_set_font_size(size);
     int w = 0;
     if (clock_valid()) w += display_text_width("00:00") + 16;
-    if (settings_get().showBattery) w += BAT_W + 4 + 8 + display_text_width("100%");
+    if (settings_get().showBattery)
+        w += BAT_W + 4 + 8 + max(max(display_text_width("100%"), display_text_width("заряд.")), days ? display_text_width("99 дн.") : 0);
     display_pop_font();
     return w;
 }
 
-void ui_status_draw(int rightX, int baselineY, bool onDark, int size) {
+void ui_status_draw(int rightX, int baselineY, bool onDark, int size, bool days) {
     display_push_font();
     display_set_font_size(size);
     uint8_t fg = onDark ? 15 : 4;
     int x = rightX;
     if (settings_get().showBattery) {
-        int pct = battery_percent();
-        char ps[8];
-        snprintf(ps, sizeof ps, "%d%%", pct);
+        int pct = battery_shown_percent();
+        char ps[16];
+        batteryLabel(ps, sizeof ps, pct, days);
+        if (pct < 0) pct = 50;                          // значок: заряд невідомий — наполовину
         int pw = display_text_width(ps);
         x -= pw;
         display_draw_text(x, baselineY, ps, fg);
@@ -153,17 +164,17 @@ void ui_status_draw(int rightX, int baselineY, bool onDark, int size) {
     display_pop_font();
 }
 
-bool ui_status_tick(int rightX, int baselineY, bool onDark, uint8_t bg, int size) {
+bool ui_status_tick(int rightX, int baselineY, bool onDark, uint8_t bg, int size, bool days) {
     static int lastMin = -1;
     if (!clock_valid()) return false;
     time_t now = time(nullptr);
     int min = (int)(now / 60);
     if (min == lastMin) return false;                   // перший раз (час щойно став відомим) — теж малювати
     lastMin = min;
-    int w = ui_status_width(size) + 8;
+    int w = ui_status_width(size, days) + 8;
     int x = rightX - w, y = baselineY - 34, h = 42;
     display_draw_filled_rect(x, y, w, h, bg);
-    ui_status_draw(rightX, baselineY, onDark, size);
+    ui_status_draw(rightX, baselineY, onDark, size, days);
     display_update_reader_body(x, y, w, h, false);
     return true;
 }
@@ -228,9 +239,11 @@ void ui_sleep_bar_draw() {
         timeRight = 22 + drawTextX2(22, 14, cs, 0);
     }
     // праворуч: батарея (значок і відсоток), під нею — день тижня й дата
-    int pct = battery_percent();
-    char ps[8];
-    snprintf(ps, sizeof ps, "%d%%", pct);
+    int pct = battery_shown_percent();               // під зарядкою — заряд до неї; невідомий — «заряд.»
+    char ps[16];
+    if (pct < 0) snprintf(ps, sizeof ps, "заряд.");
+    else snprintf(ps, sizeof ps, "%d%%", pct);
+    if (pct < 0) pct = 50;
     display_set_font_size(3);
     int right = W - 26, base1 = 50;
     int pw = display_text_width(ps);

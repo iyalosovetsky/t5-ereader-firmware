@@ -13,10 +13,11 @@ bool clock_from_rtc();
 void clock_rtc_tick();
 
 // size — шрифт інтерфейсу (1 — у темних заголовках, 2 — над книжкою), поточного не змінює
-int  ui_status_width(int size = 1);                    // скільки місця займає (для назви ліворуч)
-void ui_status_draw(int rightX, int baselineY, bool onDark, int size = 1);
+// days — біля значка батареї «12 дн.» (на скільки днів вистачить) замість відсотків, коли це вже відомо (бібліотека)
+int  ui_status_width(int size = 1, bool days = false); // скільки місця займає (для назви ліворуч)
+void ui_status_draw(int rightX, int baselineY, bool onDark, int size = 1, bool days = false);
 // Раз на цикл: змінилась хвилина — перемалювати куток і оновити лише його. true — оновлено.
-bool ui_status_tick(int rightX, int baselineY, bool onDark, uint8_t bg, int size = 1);
+bool ui_status_tick(int rightX, int baselineY, bool onDark, uint8_t bg, int size = 1, bool days = false);
 
 // Смуга сну (верхні ui_sleep_bar_height() px): великий годинник, дата, батарея — поверх картинки сну.
 // Оновлюється коротким пробудженням за таймером раз на 10 хв (main.cpp).

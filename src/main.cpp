@@ -1770,7 +1770,7 @@ void loop() {
     if (!needsRedraw) {
         clock_rtc_tick();
         if (appState == STATE_READER && !settings_get().fullscreen) ui_status_tick(ui_reader_header_right(), HEADER_HEIGHT - 18, false, 15, 2);
-        else if (appState == STATE_LIBRARY) ui_status_tick(W - MARGIN_X, HEADER_HEIGHT - 18, true, 2);
+        else if (appState == STATE_LIBRARY) ui_status_tick(W - MARGIN_X, HEADER_HEIGHT - 18, true, 2, 1, true);
     }
 
     // Наступний розділ — у фоні, поки людина читає цей (1,5 с без дотиків після сторінки)
@@ -1848,9 +1848,9 @@ void loop() {
 
     // Pre-caching removed — lines are stored on SD card now
 
-    {   // облік розряду наяву: раз на 10 хв (журнал /books/.battery.csv, оцінка днів роботи в меню книжки)
+    {   // облік розряду наяву: раз на хвилину — режим (зарядку зняли/поставили) видно швидко; журнал /books/.battery.csv — раз на 10 хв
         static unsigned long lastBat = 0;
-        if (millis() - lastBat > 600000UL) {
+        if (millis() - lastBat > 60000UL) {
             lastBat = millis();
             wd_beat("battery");
             battery_track(usb_host_active(), 'a', library_sd_mounted());

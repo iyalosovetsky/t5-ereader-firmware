@@ -181,7 +181,8 @@ void ui_reader_draw(BookReader& reader, ReaderRefreshState& refresh) {
     if (s.fullscreen) {
         const int bw = 24, bh = 11;
         int bx = W - marginX - bw - 3, by = 6;
-        int pct = battery_percent();
+        int pct = battery_shown_percent();
+        if (pct < 0) pct = 50;                          // заряджається, а з якого заряду — невідомо
         display_draw_rect(bx, by, bw, bh, 6);
         display_draw_filled_rect(bx + bw, by + 3, 3, bh - 6, 6);
         int fill = (bw - 4) * constrain(pct, 0, 100) / 100;

@@ -280,6 +280,13 @@ static void cmd(const String& c, int appState) {
         Serial.printf("SDSTRESS %s: %d оновлень, читань %d, помилок %d\n", c.indexOf("hard") < 0 ? "soft" : "hard", n, reads, bad);
     } else if (c == "battery") {                // облік розряду: напруга, база, оцінка днів
         battery_print_status();
+    } else if (c == "batreset") {
+        battery_debug_reset();
+        battery_track(usb_host_active(), 'a', library_sd_mounted());
+        battery_print_status();
+    } else if (c.startsWith("batfake ")) {      // batfake N — підставна оцінка днів ×10 (перевірити вигляд), -2 — вимкнути
+        battery_debug_fake(c.substring(8).toInt());
+        Serial.println("BATFAKE OK");
     } else if (c.startsWith("extmem ")) {       // extmem N — поріг malloc у PSRAM (тест швидкості; 16 — звичайний)
         heap_caps_malloc_extmem_enable(c.substring(7).toInt());
         Serial.printf("EXTMEM %d\n", (int)c.substring(7).toInt());

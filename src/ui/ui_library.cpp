@@ -111,7 +111,7 @@ static void drawHeader(const char* title, bool showBattery = true) {
         display_draw_text(sortX, HEADER_HEIGHT - 18, sortStr, 12);
     }
 
-    if (showBattery) ui_status_draw(W - MARGIN_X, HEADER_HEIGHT - 18, true);
+    if (showBattery) ui_status_draw(W - MARGIN_X, HEADER_HEIGHT - 18, true, 1, true);   // біля батареї — дні роботи
 
     display_draw_hline(0, HEADER_HEIGHT, W, 0);
 }
