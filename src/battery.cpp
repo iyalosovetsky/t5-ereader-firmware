@@ -44,7 +44,7 @@ static int pctX10(int mv) {
 // Під час зарядки відсоток «заморожено» на тому, що був до неї (напруга під зарядкою завищена).
 // База розряду (коли й з яким зарядом почали розряджатись, NVS «bat», переживає сон і перезапуск)
 // переставляється на «зараз», поки не розряджається; днів лишилось = заряд / темп — за календарем, разом зі сном.
-static uint32_t _t0 = 0, _lastT = 0, _refT = 0, _chT = 0, _cvT = 0;
+static uint32_t _t0 = 0, _lastT = 0, _refT = 0, _chT = 0, _cvT = 0, _settleT = 0;
 static int _p0 = -1, _lastP = -1, _refMv = -1, _restP = -1;
 static uint8_t _mode = BAT_DISCHARGING;
 static bool _loaded = false;
@@ -63,6 +63,7 @@ static void load() {
         _restP = p.getInt("rp", -1);
         _chT = p.getUInt("ch", 0);
         _cvT = p.getUInt("cv", 0);
+        _settleT = p.getUInt("st", 0);
         p.end();
     }
     _loaded = true;
@@ -81,6 +82,7 @@ static void save() {
     p.putInt("rp", _restP);
     p.putUInt("ch", _chT);
     p.putUInt("cv", _cvT);
+    p.putUInt("st", _settleT);
     p.end();
 }
 
@@ -164,12 +166,14 @@ void battery_track(bool usbPowered, char event, bool sdOk) {
         if ((timeValid(_cvT) && now - _cvT >= 45 * 60) || (timeValid(_chT) && now - _chT >= 4 * 3600)) mode = BAT_FULL;
     }
     if (mode == BAT_DISCHARGING) { _restP = -1; _cvT = 0; }
+    // Щойно зняли з зарядки: перші 30 хв напруга сідає сама (поверхневий заряд) — базу розряду ставити після них
+    if (mode == BAT_DISCHARGING && was != BAT_DISCHARGING) _settleT = now + 30 * 60;
     if (resetRef) { _refMv = mv; _refT = now; }
     _prevMv = mv;
     _prevT = now;
     bool changed = resetRef || mode != was;
     _mode = mode;
-    if (_mode != BAT_DISCHARGING || _p0 < 0 || !timeValid(_t0) || now < _t0) {
+    if (_mode != BAT_DISCHARGING || _p0 < 0 || !timeValid(_t0) || now < _t0 || (timeValid(_settleT) && now < _settleT)) {
         if (_t0 != now || _p0 != p) { _t0 = now; _p0 = p; changed = true; }
     }
     if (_lastP < 0 || abs(p - _lastP) >= 5 || now - _lastT >= 6 * 3600) {
@@ -215,7 +219,7 @@ int battery_shown_percent() {
 // Консоль batreset: забути режим, базу й заряд до зарядки (наступний вимір визначить усе наново)
 void battery_debug_reset() {
     load();
-    _mode = BAT_DISCHARGING; _p0 = -1; _restP = -1; _refMv = -1; _cvT = 0; _chT = 0; _lastP = -1;
+    _mode = BAT_DISCHARGING; _p0 = -1; _restP = -1; _refMv = -1; _cvT = 0; _chT = 0; _lastP = -1; _settleT = 0;
     _prevMv = -1; _byHost = false;
     save();
 }
@@ -235,7 +239,9 @@ int battery_days_left_x10() {
     int p = _lastP >= 0 ? _lastP : pctX10(battery_mv());
     int used = _p0 - p;                              // десяті відсотка
     uint32_t dt = now - _t0;
-    if (used < 30 || dt < 6 * 3600) return -1;       // щонайменше 3 % і 6 годин — інакше шум і «поверхневий» заряд
+    // Досить даних: 3 % розряду (і хоч година) або 6 годин (і хоч 1 %) — менше тонуть у шумі виміру (±0,3–0,5 %).
+    // Поверхневий заряд одразу після зарядки сюди не потрапляє: база ставиться через 30 хв після неї.
+    if (!((used >= 30 && dt >= 3600) || (dt >= 6 * 3600 && used >= 10))) return -1;
     uint64_t d10 = (uint64_t)p * dt * 10 / ((uint64_t)used * 86400);   // заряд / темп
     return d10 > 9990 ? 9990 : (int)d10;
 }
