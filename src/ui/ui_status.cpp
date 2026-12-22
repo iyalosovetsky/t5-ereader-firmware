@@ -114,7 +114,7 @@ static const int BAT_W = 30, BAT_H = 15;
 // Підпис біля значка: відсотки, або (days) на скільки днів вистачить — коли розряджається й темп уже відомий
 static void batteryLabel(char* out, size_t n, int pct, bool days) {
     int d10 = days && battery_mode() == BAT_DISCHARGING ? battery_days_left_x10() : -1;
-    if (pct < 0) snprintf(out, n, "заряд.");          // заряджається, а з якого заряду — невідомо
+    if (pct < 0) snprintf(out, n, "заряд.");          // заряджається (відсотка під зарядкою чесно не порахувати)
     else if (d10 < 0) snprintf(out, n, "%d%%", pct);
     else if (d10 < 20) snprintf(out, n, "%d,%d дн.", d10 / 10, d10 % 10);
     else snprintf(out, n, "%d дн.", (d10 + 5) / 10);
@@ -239,7 +239,7 @@ void ui_sleep_bar_draw() {
         timeRight = 22 + drawTextX2(22, 14, cs, 0);
     }
     // праворуч: батарея (значок і відсоток), під нею — день тижня й дата
-    int pct = battery_shown_percent();               // під зарядкою — заряд до неї; невідомий — «заряд.»
+    int pct = battery_shown_percent();               // під зарядкою — «заряд.»
     char ps[16];
     if (pct < 0) snprintf(ps, sizeof ps, "заряд.");
     else snprintf(ps, sizeof ps, "%d%%", pct);

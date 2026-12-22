@@ -204,10 +204,11 @@ void battery_track(bool usbPowered, char event, bool sdOk) {
     }
 }
 
-// Заряд для показу: під зарядкою — той, що був до неї; -1 — заряджається, а з якого — невідомо (почали вже на USB)
+// Заряд для показу: -1 — заряджається (струму плата не міряє, а напруга під зарядкою завищена: чесного
+// відсотка немає; «застиглий» заряд до зарядки читався як «зарядка стоїть»)
 int battery_shown_percent() {
     load();
-    if (battery_mode() == BAT_CHARGING && _restP < 0) return -1;
+    if (battery_mode() == BAT_CHARGING) return -1;
     return battery_percent();
 }
 
@@ -241,8 +242,7 @@ int battery_days_left_x10() {
 
 String battery_status_line() {
     int mode = battery_mode();
-    if (mode == BAT_CHARGING) return _restP >= 0 ? String("Акумулятор заряджається (з ") + ((_restP + 5) / 10) + " %)"
-                                                 : String("Акумулятор заряджається");
+    if (mode == BAT_CHARGING) return String("Акумулятор заряджається");
     String s = String("Акумулятор ") + battery_percent() + " %";
     if (mode == BAT_FULL) return s + " · заряджено";
     int d = battery_days_left_x10();

@@ -365,6 +365,16 @@ bool usb_host_active() {
     static uint32_t lastFrame = 0xFFFF;
     static unsigned long lastChange = 0;
     uint32_t f = USB_SERIAL_JTAG.fram_num.sof_frame_index;
+    if (lastFrame == 0xFFFF) {
+        // Перший виклик після старту: порівнювати ні з чим (раніше 0xFFFF ≠ будь-якого номера кадру — і після
+        // кожного пробудження першу хвилину «комп'ютер підключений», акумулятор «заряджається» без кабелю).
+        // Хост шле кадр щомілісекунди: подивитись 5 мс, чи номер іде.
+        delay(5);
+        uint32_t g = USB_SERIAL_JTAG.fram_num.sof_frame_index;
+        lastFrame = g;
+        lastChange = g != f ? millis() : 0;
+        return g != f;
+    }
     if (f != lastFrame) { lastFrame = f; lastChange = millis(); }
     return lastChange && millis() - lastChange < 500;
 }
