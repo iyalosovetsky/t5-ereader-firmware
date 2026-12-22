@@ -7,6 +7,8 @@
 #include "../inline_image.h"
 #include "../debug_trace.h"
 #include "../reader.h"
+#include "../sync.h"
+#include <SD.h>
 #include "config.h"
 
 // ─── Layout constants (matching main.cpp) ───────────────────────────
@@ -356,8 +358,49 @@ static void menuItemPos(int i, int& x, int& y, int& cw) {
     y = MENU_START_Y + 40 + (i / cols) * MENU_ITEM_H;
 }
 
+// Коротко про файл книжки: формат, розмір, звідки (номер у Calibre) і відколи на картці. Рахується раз на книжку.
+static String fileInfoLine(const String& path) {
+    static String forPath, line;
+    if (path == forPath) return line;
+    forPath = path;
+    line = "";
+    int dot = path.lastIndexOf('.');
+    String ext = dot >= 0 ? path.substring(dot + 1) : String("");
+    ext.toUpperCase();
+    if (ext.length()) line = ext;
+    File f = SD.open(path, FILE_READ);
+    if (f) {
+        size_t sz = f.size();
+        time_t mt = f.getLastWrite();
+        f.close();
+        char b[24];
+        if (sz >= 1024 * 1024) snprintf(b, sizeof b, "%.1f МБ", sz / 1048576.0f);
+        else snprintf(b, sizeof b, "%u КБ", (unsigned)((sz + 1023) / 1024));
+        for (char* c = b; *c; c++) if (*c == '.') *c = ',';
+        line += String(line.length() ? " · " : "") + b;
+        int id = sync_book_id(path);
+        if (id > 0) line += String(" · Calibre №") + id;
+        struct tm t;
+        localtime_r(&mt, &t);
+        if (t.tm_year + 1900 >= 2024) {                // коли книжка з'явилась на картці (останній запис файлу)
+            snprintf(b, sizeof b, "%02d.%02d.%04d", t.tm_mday, t.tm_mon + 1, t.tm_year + 1900);
+            line += String(" · з ") + b;
+        }
+    }
+    return line;
+}
+
 void ui_reader_menu_draw(BookReader& reader) {
     display_fill_screen(15);
+
+    {   // угорі дрібно — про файл
+        display_push_font();
+        display_set_font_size(1);
+        String fi = fileInfoLine(reader.getFilepath());
+        while (fi.length() > 3 && display_text_width(fi.c_str()) > W - MARGIN_X * 2) fi = text_shorten(fi);
+        display_draw_text((W - display_text_width(fi.c_str())) / 2, 36, fi.c_str(), 8);
+        display_pop_font();
+    }
 
     // Title — truncate by pixel width to fit screen
     String title = reader.getTitle();
@@ -401,21 +444,28 @@ void ui_reader_menu_draw(BookReader& reader) {
                      (int)(totalSec / 60), (int)totalPages);
         }
         int sw = display_text_width(statsStr);
-        display_draw_text((W - sw) / 2, 165, statsStr, 8);
+        display_draw_text((W - sw) / 2, 162, statsStr, 8);
     }
 
+    // Далі рядки підряд, без порожніх (поки темп читання не відомий, «До кінця книжки» немає)
+    int ly = 190;
     String chRem = formatRemainingTime(reader.getEstimatedChapterRemainingMs());
     String chapterEta = chRem.length() ? String("До кінця розділу ") + chRem : String("Оцінюю темп читання…");
-    int cew = display_text_width(chapterEta.c_str());
-    display_draw_text((W - cew) / 2, 195, chapterEta.c_str(), 8);
+    display_draw_text((W - display_text_width(chapterEta.c_str())) / 2, ly, chapterEta.c_str(), 8);
+    ly += 28;
 
     String bkRem = formatRemainingTime(reader.getEstimatedBookRemainingMs());
-    String bookEta = bkRem.length() ? String("До кінця книжки ") + bkRem : String("");
-    int bew = display_text_width(bookEta.c_str());
-    display_draw_text((W - bew) / 2, 225, bookEta.c_str(), 8);
+    if (bkRem.length()) {
+        String bookEta = String("До кінця книжки ") + bkRem;
+        display_draw_text((W - display_text_width(bookEta.c_str())) / 2, ly, bookEta.c_str(), 8);
+        ly += 28;
+    }
+
+    String bat = battery_status_line();             // заряд і на скільки днів вистачить (за реальним темпом розряду)
+    display_draw_text((W - display_text_width(bat.c_str())) / 2, ly, bat.c_str(), 8);
     display_pop_font();
 
-    display_draw_hline(MARGIN_X, 255, W - MARGIN_X * 2, 10);
+    display_draw_hline(MARGIN_X, 262, W - MARGIN_X * 2, 10);
 
     // Пункти меню: книжкова — стовпчиком, альбомна — трьома колонками (висоти 540 на стовпчик не вистачає)
     char bmLabel[32];

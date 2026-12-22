@@ -16,6 +16,7 @@
 #include "ff.h"
 #include "diskio.h"
 #include "library.h"
+#include "battery.h"
 #include "settings.h"
 #include "sync.h"
 #include <Wire.h>
@@ -277,6 +278,8 @@ static void cmd(const String& c, int appState) {
         while (stop) delay(10);
         epd_pwr_soft_start = 1;
         Serial.printf("SDSTRESS %s: %d оновлень, читань %d, помилок %d\n", c.indexOf("hard") < 0 ? "soft" : "hard", n, reads, bad);
+    } else if (c == "battery") {                // облік розряду: напруга, база, оцінка днів
+        battery_print_status();
     } else if (c.startsWith("extmem ")) {       // extmem N — поріг malloc у PSRAM (тест швидкості; 16 — звичайний)
         heap_caps_malloc_extmem_enable(c.substring(7).toInt());
         Serial.printf("EXTMEM %d\n", (int)c.substring(7).toInt());

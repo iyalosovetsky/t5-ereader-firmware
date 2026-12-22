@@ -880,6 +880,7 @@ static void enterDeepSleep(bool triggeredByButton) {
         Serial.println("Sleep: display updated");
     }
 
+    battery_track(usb_host_active(), 's', library_sd_mounted());   // облік розряду: перед сном
     delay(50);  // Brief settle time
 
     armAndDeepSleep();
@@ -965,6 +966,7 @@ static void sleepClockTick() {
         Serial.printf("Clock tick: хотіли %ld с, минуло %ld с → таймер ×%.4f\n", (long)_sleepWant, (long)actual, _rcScale);
     }
     battery_init();
+    battery_track(false, 'k', false);            // облік розряду (NVS; картка в цьому пробудженні не вмикається)
     display_init();
     ui_sleep_bar_draw();
     display_update_reader_body(0, 0, display_width(), ui_sleep_bar_height(), true);
@@ -1146,6 +1148,7 @@ void setup() {
     debug_trace_mark("setup:after_library_init");
     settings_init();
     debug_trace_mark("setup:after_settings_init");
+    battery_track(usb_host_active(), 'b', library_sd_mounted());   // облік розряду: старт (годинник уже з RTC)
     display_set_font(settings_get().fontSizeLevel, settings_get().serifFont);
     debug_trace_mark("setup:before_library_scan");
     books = library_scan();
@@ -1844,6 +1847,15 @@ void loop() {
     }
 
     // Pre-caching removed — lines are stored on SD card now
+
+    {   // облік розряду наяву: раз на 10 хв (журнал /books/.battery.csv, оцінка днів роботи в меню книжки)
+        static unsigned long lastBat = 0;
+        if (millis() - lastBat > 600000UL) {
+            lastBat = millis();
+            wd_beat("battery");
+            battery_track(usb_host_active(), 'a', library_sd_mounted());
+        }
+    }
 
     wd_beat("sleep-check");
     // Deep sleep check
