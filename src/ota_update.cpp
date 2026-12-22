@@ -63,8 +63,8 @@ bool ota_check_for_update(String& latestVersion) {
     latestVersion = doc["version"].as<String>();
     _downloadUrl = String(HOME_SERVER) + "/t5/firmware.bin";
     _downloadSize = doc["size"] | 0;
-    Serial.printf("OTA: на сервері build %u (%s), у мене %lu (%s)\n", (unsigned)build, latestVersion.c_str(),
-                  FW_BUILD, FW_BUILD_DATE);
+    Serial.printf("OTA: на сервері build %u (%s), у мене %lu (білд %d, %s)\n", (unsigned)build, latestVersion.c_str(),
+                  FW_BUILD, FW_BUILD_NO, FW_BUILD_DATE);
     return build > FW_BUILD;
 }
 

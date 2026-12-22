@@ -6,6 +6,7 @@
 #include "display.h"
 #include "touch.h"
 #include "battery.h"
+#include "fw_build.h"
 #include "ui/ui_focus.h"
 #include "library.h"
 #include "reader.h"
@@ -143,11 +144,9 @@ static uint32_t _dsleepTimerSec = 0;      // консоль dsleep N: проки
 
 static const char* display_version_text() {
     static char verBuf[32];
-    if (FIRMWARE_VERSION[0] == 'v' || FIRMWARE_VERSION[0] == 'V') {
-        snprintf(verBuf, sizeof(verBuf), "%s", FIRMWARE_VERSION);
-    } else {
-        snprintf(verBuf, sizeof(verBuf), "v%s", FIRMWARE_VERSION);
-    }
+    const char* v = FIRMWARE_VERSION;
+    if (v[0] == 'v' || v[0] == 'V') v++;
+    snprintf(verBuf, sizeof(verBuf), "v%s.%d", v, FW_BUILD_NO);   // номер білда — четвертою цифрою
     return verBuf;
 }
 

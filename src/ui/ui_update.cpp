@@ -1,4 +1,5 @@
 #include "ui_update.h"
+#include "fw_build.h"
 #include "ui_focus.h"
 #include "config.h"
 #include "../settings.h"
@@ -58,7 +59,7 @@ void ui_ota_draw(OtaState& otaState) {
                 focus_add(MARGIN_X, cy - FONT_H, W - MARGIN_X * 2, FONT_H * 2 + 30);   // кнопка: встановити
             } else {
                 char msg[64];
-                snprintf(msg, sizeof(msg), "Остання версія (v%s)", FIRMWARE_VERSION);
+                snprintf(msg, sizeof(msg), "Остання версія (v%s.%d)", FIRMWARE_VERSION, FW_BUILD_NO);
                 int mw = display_text_width(msg);
                 display_draw_text((W - mw) / 2, cy, msg, 0);
                 drawBottomBar("[ Назад ]");

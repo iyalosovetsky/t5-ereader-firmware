@@ -27,3 +27,6 @@ test_sleep_images/
 
 # номер збірки (tools/fw_build.py)
 include/fw_build.h
+
+# Лічильник білдів (tools/fw_build.py)
+.build_number

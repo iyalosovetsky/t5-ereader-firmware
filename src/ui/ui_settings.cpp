@@ -250,11 +250,9 @@ void ui_settings_draw(bool& settingsFromLibrary) {
             display_draw_text(MARGIN_X, resetY, resetLabel, 3);
 
             char verLabel[80];
-            if (FIRMWARE_VERSION[0] == 'v' || FIRMWARE_VERSION[0] == 'V') {
-                snprintf(verLabel, sizeof(verLabel), "Прошивка %s, %s", FIRMWARE_VERSION, FW_BUILD_DATE);
-            } else {
-                snprintf(verLabel, sizeof(verLabel), "Прошивка v%s, %s", FIRMWARE_VERSION, FW_BUILD_DATE);
-            }
+            const char* v = FIRMWARE_VERSION;
+            if (v[0] == 'v' || v[0] == 'V') v++;
+            snprintf(verLabel, sizeof(verLabel), "Прошивка v%s.%d, %s", v, FW_BUILD_NO, FW_BUILD_DATE);   // .N — номер білда
             int vw = display_text_width(verLabel);
             display_draw_text(W - MARGIN_X - vw, resetY + FONT_H + 4, verLabel, 8);
         }
