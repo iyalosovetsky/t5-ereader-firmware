@@ -1093,6 +1093,8 @@ void setup() {
     }
 
     debug_trace_mark("setup:before_display_init");
+    battery_init();
+    battery_boot_sample();           // напруга «у спокої» — до екрана й картки (облік розряду, battery_track 'b')
     display_init();
     debug_trace_mark("setup:after_display_init");
 

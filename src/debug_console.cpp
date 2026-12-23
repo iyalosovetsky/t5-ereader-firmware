@@ -284,6 +284,10 @@ static void cmd(const String& c, int appState) {
         battery_debug_reset();
         battery_track(usb_host_active(), 'a', library_sd_mounted());
         battery_print_status();
+    } else if (c.startsWith("bathost ")) {      // bathost 0|1 — ніби комп'ютера на USB немає / є (облік без висмикування кабелю), -1 — як насправді
+        battery_debug_host(c.substring(8).toInt());
+        battery_track(usb_host_active(), 'a', library_sd_mounted());
+        battery_print_status();
     } else if (c.startsWith("batfake ")) {      // batfake N — підставна оцінка днів ×10 (перевірити вигляд), -2 — вимкнути
         battery_debug_fake(c.substring(8).toInt());
         Serial.println("BATFAKE OK");
